@@ -745,7 +745,27 @@ a { color: inherit; text-decoration: none; }
 
 @media (max-width: 680px) {
   .form-row-2 { grid-template-columns: 1fr; }
-  .nav-inner { padding: 10px 14px; }
-  .hero { padding: 28px 14px 18px; }
+  .nav-inner { padding: 10px 14px; gap: 10px; }
+  .nav-logo-box { width: 38px; height: 38px; }
+  .nav-brand-title { font-size: 10px; letter-spacing: 0.18em; }
+  .nav-brand-sub { font-size: 11px; }
+  .nav-actions { width: 100%; justify-content: space-between; }
+  .hero { padding: 24px 14px 18px; }
+  .hero-monogram { width: 82px; height: 82px; margin-bottom: 10px; }
+  .hero p { font-size: 13px; }
   .container { padding: 0 14px 48px; }
+  .filters-bar { padding: 12px; gap: 8px; }
+  .filters-bar .select { flex: 1 1 100%; }
+  .cat-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .cat-pills::-webkit-scrollbar { display: none; }
+  .cat-pill { flex-shrink: 0; }
+  .events-grid { grid-template-columns: 1fr; gap: 16px; }
+  .event-poster { height: 185px; padding: 15px; }
+  .poster-title { font-size: 23px; }
+  .event-body { padding: 15px; }
+  .event-footer { flex-wrap: wrap; }
+  .event-footer .btn { flex: 1 1 auto; }
+  .modal-card { padding: 18px; }
+  .kpi-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kpi-value { font-size: 26px; }
 }

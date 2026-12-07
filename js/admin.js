@@ -352,7 +352,68 @@
       document.getElementById('tabEvents').style.display = target === 'events' ? '' : 'none';
       document.getElementById('tabOrders').style.display = target === 'orders' ? '' : 'none';
       document.getElementById('tabUsers').style.display = target === 'users' ? '' : 'none';
+      document.getElementById('tabPayments').style.display = target === 'payments' ? '' : 'none';
+      if (target === 'payments') loadEcartpayConfig();
     });
+  });
+
+  async function loadEcartpayConfig() {
+    try {
+      const cfg = await api('/api/admin/payments/ecartpay');
+      document.getElementById('epMode').value = cfg.mode || 'sandbox';
+      document.getElementById('epEnabled').checked = Boolean(cfg.enabled);
+      document.getElementById('epPublicKey').value = cfg.publicKey || '';
+      document.getElementById('epPrivateKey').value = '';
+      document.getElementById('epPrivateKey').placeholder = cfg.hasPrivateKey ? '•••••••• (guardada)' : 'sk_...';
+      document.getElementById('epWebhookSecret').value = '';
+      document.getElementById('epWebhookSecret').placeholder = cfg.hasWebhookSecret ? '•••••••• (guardada)' : 'Opcional';
+      document.getElementById('epBaseUrl').value = cfg.appBaseUrl || '';
+      document.getElementById('epWebhookUrl').value = cfg.webhookUrl || '';
+      const badge = document.getElementById('epStatusBadge');
+      badge.textContent = cfg.enabled
+        ? `eCartPay Activo (${cfg.mode === 'production' ? 'Producción' : 'Sandbox'})`
+        : (cfg.configured ? 'Llaves guardadas (Inactivo)' : 'Modo Demo (Sin llaves)');
+    } catch (_) {}
+  }
+
+  document.getElementById('epForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ok = document.getElementById('epMsg');
+    const err = document.getElementById('epErr');
+    ok.style.display = 'none'; err.style.display = 'none';
+    try {
+      await api('/api/admin/payments/ecartpay', {
+        method: 'PUT',
+        body: {
+          mode: document.getElementById('epMode').value,
+          enabled: document.getElementById('epEnabled').checked,
+          publicKey: document.getElementById('epPublicKey').value,
+          privateKey: document.getElementById('epPrivateKey').value,
+          webhookSecret: document.getElementById('epWebhookSecret').value,
+          appBaseUrl: document.getElementById('epBaseUrl').value
+        }
+      });
+      ok.textContent = 'Configuración de eCartPay guardada correctamente.';
+      ok.style.display = 'block';
+      loadEcartpayConfig();
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.style.display = 'block';
+    }
+  });
+
+  document.getElementById('epTestBtn').addEventListener('click', async () => {
+    const ok = document.getElementById('epMsg');
+    const err = document.getElementById('epErr');
+    ok.style.display = 'none'; err.style.display = 'none';
+    try {
+      const res = await api('/api/admin/payments/ecartpay/test', { method: 'POST' });
+      ok.textContent = res.message || 'Conexión exitosa con eCartPay.';
+      ok.style.display = 'block';
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.style.display = 'block';
+    }
   });
 
   // Modals close

@@ -77,13 +77,32 @@ db.exec(`
     FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
-// Safe migration for existing databases without poster_url
+// Safe migrations for existing databases
 try {
-  const cols = db.prepare('PRAGMA table_info(events)').all();
-  if (!cols.some(c => c.name === 'poster_url')) {
+  const evCols = db.prepare('PRAGMA table_info(events)').all();
+  if (!evCols.some(c => c.name === 'poster_url')) {
     db.exec("ALTER TABLE events ADD COLUMN poster_url TEXT DEFAULT ''");
+  }
+  const ordCols = db.prepare('PRAGMA table_info(orders)').all();
+  if (!ordCols.some(c => c.name === 'payment_provider')) {
+    db.exec("ALTER TABLE orders ADD COLUMN payment_provider TEXT NOT NULL DEFAULT 'demo'");
+  }
+  if (!ordCols.some(c => c.name === 'payment_status')) {
+    db.exec("ALTER TABLE orders ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid'");
+  }
+  if (!ordCols.some(c => c.name === 'ecartpay_order_id')) {
+    db.exec("ALTER TABLE orders ADD COLUMN ecartpay_order_id TEXT DEFAULT ''");
+  }
+  if (!ordCols.some(c => c.name === 'ecartpay_pay_link')) {
+    db.exec("ALTER TABLE orders ADD COLUMN ecartpay_pay_link TEXT DEFAULT ''");
   }
 } catch (_) {}
 
@@ -143,8 +162,8 @@ function seedIfEmpty() {
   const eventCount = db.prepare('SELECT COUNT(*) AS c FROM events').get().c;
   if (eventCount === 0) {
     const ins = db.prepare(`
-      INSERT INTO events (title, subtitle, category, venue_key, venue_name, city, event_date, event_time, description, promo_label, poster_style, status, featured, prices_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO events (title, subtitle, category, venue_key, venue_name, city, event_date, event_time, description, promo_label, poster_style, poster_url, status, featured, prices_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     ins.run(
@@ -159,6 +178,7 @@ function seedIfEmpty() {
       'Una velada inolvidable en el histórico Teatro Francisco Clavijero con repertorio clásico y contemporáneo bajo la producción de Vazsquez Producciones.',
       '2x$599 VIP · Galería sin numeración',
       'gold',
+      '/assets/posters/gala-sinfonica.jpg',
       'published',
       1,
       JSON.stringify({ vip: 599, platea: 499, palco: 499, galeria: 399 })
@@ -176,6 +196,7 @@ function seedIfEmpty() {
       'Producción de gran formato con más de 25 artistas en escena, música en vivo e iluminación teatral inmersiva.',
       'Preventa Especial',
       'noir',
+      '/assets/posters/fantasma-escenario.jpg',
       'published',
       1,
       JSON.stringify({ vip: 650, oro: 480, plata: 320 })
@@ -193,6 +214,7 @@ function seedIfEmpty() {
       'Una noche de humor inteligente y sátira contemporánea en el emblemático recinto zacatecano.',
       'Últimos Boletos VIP',
       'crimson',
+      '/assets/posters/monologos-medianoche.jpg',
       'published',
       0,
       JSON.stringify({ vip: 550, oro: 420, plata: 290 })
@@ -210,6 +232,7 @@ function seedIfEmpty() {
       'Arreglos acústicos exclusivos a la luz de las velas en una atmósfera elegante y cercana.',
       'Nueva Fecha',
       'silver',
+      '/assets/posters/tributo-acustico.jpg',
       'published',
       0,
       JSON.stringify({ vip: 520, oro: 390, plata: 260 })
@@ -227,6 +250,7 @@ function seedIfEmpty() {
       'El espectáculo de comedia más aclamado llega a Guadalajara con dos horas de diversión garantizada.',
       '',
       'noir',
+      '/assets/posters/risas-sin-filtro.jpg',
       'published',
       0,
       JSON.stringify({ vip: 490, oro: 380, plata: 250 })
@@ -244,11 +268,24 @@ function seedIfEmpty() {
       'Una aventura teatral llena de música, color y fantasía para disfrutar en familia.',
       'Familiar',
       'gold',
+      '/assets/posters/cuentos-magicos.jpg',
       'published',
       0,
       JSON.stringify({ vip: 420, oro: 320, plata: 220 })
     );
   }
+
+  // Backfill Nano Banana demo posters on existing seeded demo events if poster_url is empty
+  const demoPosters = [
+    ['Noche de Gala Sinfónica', '/assets/posters/gala-sinfonica.jpg'],
+    ['El Fantasma del Escenario', '/assets/posters/fantasma-escenario.jpg'],
+    ['Monólogos de Medianoche', '/assets/posters/monologos-medianoche.jpg'],
+    ['Tributo Acústico Íntimo', '/assets/posters/tributo-acustico.jpg'],
+    ['Risas sin Filtro', '/assets/posters/risas-sin-filtro.jpg'],
+    ['Cuentos Mágicos en Escena', '/assets/posters/cuentos-magicos.jpg']
+  ];
+  const updPoster = db.prepare("UPDATE events SET poster_url = ? WHERE title = ? AND (poster_url IS NULL OR poster_url = '')");
+  demoPosters.forEach(([title, url]) => updPoster.run(url, title));
 }
 
 seedIfEmpty();

@@ -5,10 +5,12 @@ WORKDIR /app
 COPY package.json ./
 COPY server.js ./
 COPY db ./db
+COPY services ./services
 COPY css ./css
 COPY js ./js
 COPY index.html evento.html admin.html mapas.html ./
 COPY assets/logo-vp.png assets/icon.svg ./assets/
+COPY assets/posters ./assets/posters
 
 RUN mkdir -p /app/data /app/assets/uploads
 

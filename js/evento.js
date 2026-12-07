@@ -2,11 +2,14 @@
   const { api, formatMXN, formatDateES, initTheme, escHtml } = window.VP;
   initTheme();
 
-  const eventId = Number(new URLSearchParams(window.location.search).get('id'));
+  const params = new URLSearchParams(window.location.search);
+  const eventId = Number(params.get('id'));
+  const returnOrderCode = params.get('order') || '';
   let currentEvent = null;
   let currentVenue = null;
   let currentUser = null;
   let lastOrder = null;
+  let paymentConfig = { provider: 'ecartpay', enabled: false, mode: 'sandbox' };
 
   const mapContainer = document.getElementById('mapContainer');
   const eventDateBadge = document.getElementById('eventDateBadge');
@@ -214,8 +217,51 @@
     }
 
     checkoutErr.style.display = 'none';
+    const confirmBtn = document.getElementById('confirmOrderBtn');
+    confirmBtn.textContent = paymentConfig.enabled
+      ? `Pagar con eCartPay (${formatMXN(total)})`
+      : `Confirmar y emitir boletos (${formatMXN(total)})`;
     checkoutStep1.style.display = '';
     checkoutStep2.style.display = 'none';
+    checkoutModal.classList.add('is-open');
+  }
+
+  function showConfirmedTicket(order) {
+    lastOrder = order;
+    const seatLines = [
+      ...order.seats.map(s => `Fila ${s.row} · Asiento ${s.number}`),
+      ...order.general.map(g => `${g.label} (×${g.qty})`)
+    ].join(' | ');
+
+    const statusBadge = order.paymentStatus === 'pending'
+      ? '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(245,158,11,0.18);color:#d97706;font-weight:700;margin-left:8px">Pago en verificación</span>'
+      : '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(34,197,94,0.18);color:#16a34a;font-weight:700;margin-left:8px">Pagado</span>';
+
+    document.getElementById('digitalTicketBox').innerHTML = `
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+        <div class="ticket-code-pill" style="margin:0">${escHtml(order.code)}</div>
+        ${statusBadge}
+      </div>
+      <div style="font-family:var(--font-serif);font-size:22px;font-weight:600;margin-bottom:4px">${escHtml(order.eventTitle)}</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">${escHtml(formatDateES(order.eventDate))} · ${escHtml(order.eventTime)} hrs — ${escHtml(order.venueName)}</div>
+      <div style="font-size:12px;margin-bottom:6px"><strong>A nombre de:</strong> ${escHtml(order.buyerName)} (${escHtml(order.buyerEmail)})</div>
+      <div style="font-size:12px;margin-bottom:8px"><strong>Lugares (${order.ticketCount}):</strong> ${escHtml(seatLines)}</div>
+      <div style="font-size:15px;font-weight:700">Total: ${formatMXN(order.totalAmount)}</div>
+      ${order.paymentStatus === 'pending' && order.payLink ? `<div style="margin-top:10px"><a href="${escHtml(order.payLink)}" class="btn btn-primary" style="display:block;text-align:center;text-decoration:none">Completar pago en eCartPay</a></div>` : ''}
+    `;
+
+    if (!currentUser) {
+      document.getElementById('signupEmailPreview').textContent = order.buyerEmail;
+      postPurchaseSignup.style.display = '';
+      postSignupForm.style.display = '';
+      postSignupDone.style.display = 'none';
+      postSignupErr.style.display = 'none';
+    } else {
+      postPurchaseSignup.style.display = 'none';
+    }
+
+    checkoutStep1.style.display = 'none';
+    checkoutStep2.style.display = '';
     checkoutModal.classList.add('is-open');
   }
 
@@ -224,11 +270,11 @@
     checkoutErr.style.display = 'none';
     const btn = document.getElementById('confirmOrderBtn');
     btn.disabled = true;
-    btn.textContent = 'Procesando...';
+    btn.textContent = paymentConfig.enabled ? 'Conectando con eCartPay...' : 'Procesando...';
 
     const st = engine.getSelectionState();
     try {
-      const { order } = await api('/api/orders', {
+      const { order, payment } = await api('/api/orders', {
         method: 'POST',
         body: {
           eventId: currentEvent.id,
@@ -240,43 +286,19 @@
         }
       });
 
-      lastOrder = order;
-      const seatLines = [
-        ...order.seats.map(s => `Fila ${s.row} · Asiento ${s.number}`),
-        ...order.general.map(g => `${g.label} (×${g.qty})`)
-      ].join(' | ');
-
-      document.getElementById('digitalTicketBox').innerHTML = `
-        <div class="ticket-code-pill">${escHtml(order.code)}</div>
-        <div style="font-family:var(--font-serif);font-size:22px;font-weight:600;margin-bottom:4px">${escHtml(order.eventTitle)}</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">${escHtml(formatDateES(order.eventDate))} · ${escHtml(order.eventTime)} hrs — ${escHtml(order.venueName)}</div>
-        <div style="font-size:12px;margin-bottom:6px"><strong>A nombre de:</strong> ${escHtml(order.buyerName)} (${escHtml(order.buyerEmail)})</div>
-        <div style="font-size:12px;margin-bottom:8px"><strong>Lugares (${order.ticketCount}):</strong> ${escHtml(seatLines)}</div>
-        <div style="font-size:15px;font-weight:700">Total pagado: ${formatMXN(order.totalAmount)}</div>
-      `;
-
-      // Show optional post-purchase account creation if guest!
-      if (!currentUser) {
-        document.getElementById('signupEmailPreview').textContent = order.buyerEmail;
-        postPurchaseSignup.style.display = '';
-        postSignupForm.style.display = '';
-        postSignupDone.style.display = 'none';
-        postSignupErr.style.display = 'none';
-      } else {
-        postPurchaseSignup.style.display = 'none';
+      if (payment && payment.provider === 'ecartpay' && payment.payLink) {
+        window.location.href = payment.payLink;
+        return;
       }
 
-      checkoutStep1.style.display = 'none';
-      checkoutStep2.style.display = '';
-
-      // Reload event occupancy so purchased seats immediately turn occupied
+      showConfirmedTicket(order);
       loadEvent();
     } catch (err) {
       checkoutErr.textContent = err.message;
       checkoutErr.style.display = 'block';
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Confirmar y emitir boletos';
+      btn.textContent = paymentConfig.enabled ? 'Pagar con eCartPay' : 'Confirmar y emitir boletos';
     }
   });
 
@@ -338,6 +360,15 @@
     }
   }
 
-  api('/api/auth/me').then(d => { currentUser = d.user; }).catch(() => {});
-  loadEvent();
+  Promise.all([
+    api('/api/auth/me').then(d => { currentUser = d.user; }).catch(() => {}),
+    api('/api/payments/config').then(d => { paymentConfig = d; }).catch(() => {})
+  ]).finally(() => {
+    loadEvent();
+    if (returnOrderCode) {
+      api(`/api/orders/by-code/${encodeURIComponent(returnOrderCode)}`)
+        .then(d => { if (d.order) showConfirmedTicket(d.order); })
+        .catch(() => {});
+    }
+  });
 })();

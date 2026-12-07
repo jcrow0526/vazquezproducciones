@@ -11,6 +11,7 @@ const {
   getSessionUser,
   deleteSession
 } = require('./db/database');
+const ecartpay = require('./services/ecartpay');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = __dirname;
@@ -52,7 +53,7 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(body);
 }
 
-function readBody(req, maxBytes = 1e6) {
+function readRawBody(req, maxBytes = 1e6) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', chunk => {
@@ -62,13 +63,23 @@ function readBody(req, maxBytes = 1e6) {
         reject(new Error('Archivo o datos demasiado grandes (máx. 6 MB).'));
       }
     });
-    req.on('end', () => {
-      if (!raw) return resolve({});
-      try { resolve(JSON.parse(raw)); }
-      catch { reject(new Error('JSON inválido')); }
-    });
+    req.on('end', () => resolve(raw));
     req.on('error', reject);
   });
+}
+
+async function readBody(req, maxBytes = 1e6) {
+  const raw = await readRawBody(req, maxBytes);
+  if (!raw) return {};
+  try { return JSON.parse(raw); }
+  catch { throw new Error('JSON inválido'); }
+}
+
+function getRequestOrigin(req, cfgBaseUrl) {
+  if (cfgBaseUrl) return cfgBaseUrl;
+  const proto = req.headers['x-forwarded-proto'] || 'http';
+  const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+  return `${proto}://${host}`;
 }
 
 function formatEventRow(row) {
@@ -106,9 +117,9 @@ function serveStatic(req, res, pathname) {
   if (!absPath.startsWith(ROOT_DIR)) {
     res.writeHead(403); return res.end('Forbidden');
   }
-  // Never serve server.js, db/, or data/
+  // Never serve server.js, db/, services/, or data/
   const rel = path.relative(ROOT_DIR, absPath);
-  if (rel === 'server.js' || rel.startsWith('db' + path.sep) || rel.startsWith('data' + path.sep) || rel.startsWith('.git')) {
+  if (rel === 'server.js' || rel.startsWith('db' + path.sep) || rel.startsWith('services' + path.sep) || rel.startsWith('data' + path.sep) || rel.startsWith('.git')) {
     res.writeHead(403); return res.end('Forbidden');
   }
 
@@ -235,6 +246,60 @@ async function handleApi(req, res, urlObj) {
     });
   }
 
+  // === ECARTPAY PUBLIC CONFIG & WEBHOOK ===
+  if (pathname === '/api/payments/config' && method === 'GET') {
+    const cfg = ecartpay.getConfig(db);
+    return sendJson(res, 200, {
+      provider: 'ecartpay',
+      enabled: cfg.enabled,
+      mode: cfg.mode,
+      currency: 'MXN'
+    });
+  }
+
+  if (pathname === '/api/webhooks/ecartpay' && method === 'POST') {
+    const cfg = ecartpay.getConfig(db);
+    const rawBody = await readRawBody(req, 1e6);
+    const sig = req.headers['x-ecartpay-signature'] || req.headers['x-webhook-signature'] || '';
+    if (!ecartpay.verifyWebhookSignature(rawBody, sig, cfg.webhookSecret)) {
+      return sendJson(res, 401, { error: 'Firma de webhook inválida' });
+    }
+    let payload = {};
+    try { payload = JSON.parse(rawBody || '{}'); } catch {}
+
+    const refCode = payload.reference || payload.data?.reference || '';
+    const epId = payload.id || payload.order_id || payload.data?.id || '';
+    let orderRow = refCode
+      ? db.prepare('SELECT * FROM orders WHERE code = ?').get(refCode)
+      : (epId ? db.prepare('SELECT * FROM orders WHERE ecartpay_order_id = ?').get(epId) : null);
+
+    if (!orderRow) {
+      return sendJson(res, 200, { received: true, matched: false });
+    }
+
+    let remoteStatus = String(payload.status || payload.data?.status || '').toLowerCase();
+    // Double-check directly with eCartPay API when possible
+    if (cfg.enabled && (epId || orderRow.ecartpay_order_id)) {
+      try {
+        const verified = await ecartpay.getOrderStatus(cfg, epId || orderRow.ecartpay_order_id);
+        if (verified && verified.status) remoteStatus = String(verified.status).toLowerCase();
+      } catch (e) {
+        console.error('[eCartPay webhook verify]', e.message);
+      }
+    }
+
+    if (['paid', 'completed', 'approved', 'succeeded'].includes(remoteStatus)) {
+      db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed' WHERE id = ?").run(orderRow.id);
+    } else if (['cancelled', 'canceled', 'failed', 'expired', 'refunded'].includes(remoteStatus)) {
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare("UPDATE orders SET payment_status = 'failed', status = 'cancelled' WHERE id = ?").run(orderRow.id);
+      db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(orderRow.id);
+      db.exec('COMMIT');
+    }
+
+    return sendJson(res, 200, { received: true, matched: true, status: remoteStatus });
+  }
+
   // === ORDERS ===
   if (pathname === '/api/orders' && method === 'POST') {
     const body = await readBody(req);
@@ -260,30 +325,46 @@ async function handleApi(req, res, urlObj) {
     const prices = JSON.parse(eventRow.prices_json || '{}');
     let totalAmount = 0;
     let ticketCount = 0;
+    const lineItems = [];
 
     for (const s of seats) {
       const p = Number(prices[s.zone] ?? 0);
       totalAmount += p;
       ticketCount += 1;
+      lineItems.push({
+        name: `${eventRow.title} — ${String(s.zone || '').toUpperCase()} (Fila ${s.row} Asiento ${s.number})`,
+        quantity: 1,
+        price: p
+      });
     }
     for (const g of general) {
       const qty = Math.max(0, Math.floor(Number(g.qty || 0)));
       const p = Number(prices[g.zone] ?? 0);
       totalAmount += p * qty;
       ticketCount += qty;
+      if (qty > 0) {
+        lineItems.push({
+          name: `${eventRow.title} — ${g.label || 'General'}`,
+          quantity: qty,
+          price: p
+        });
+      }
     }
 
     if (ticketCount === 0 || ticketCount > 12) {
       return sendJson(res, 400, { error: 'Cantidad de boletos inválida (máximo 12 por orden).' });
     }
 
+    const cfg = ecartpay.getConfig(db);
+    const useEcartpay = cfg.enabled;
     const code = 'VP-' + new Date().getFullYear() + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
 
+    let orderId;
     try {
       db.exec('BEGIN IMMEDIATE');
       const orderInfo = db.prepare(`
-        INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, buyer_phone, seats_json, general_json, ticket_count, total_amount, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')
+        INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, buyer_phone, seats_json, general_json, ticket_count, total_amount, status, payment_provider, payment_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)
       `).run(
         code,
         currentUser ? currentUser.id : null,
@@ -294,32 +375,16 @@ async function handleApi(req, res, urlObj) {
         JSON.stringify(seats),
         JSON.stringify(general),
         ticketCount,
-        totalAmount
+        totalAmount,
+        useEcartpay ? 'ecartpay' : 'demo',
+        useEcartpay ? 'pending' : 'paid'
       );
-      const orderId = Number(orderInfo.lastInsertRowid);
+      orderId = Number(orderInfo.lastInsertRowid);
       const insSeat = db.prepare('INSERT INTO reserved_seats (event_id, seat_id, order_id) VALUES (?, ?, ?)');
       for (const s of seats) {
         insSeat.run(eventId, String(s.id), orderId);
       }
       db.exec('COMMIT');
-
-      return sendJson(res, 201, {
-        order: {
-          id: orderId,
-          code,
-          eventId,
-          eventTitle: eventRow.title,
-          venueName: eventRow.venue_name,
-          eventDate: eventRow.event_date,
-          eventTime: eventRow.event_time,
-          buyerName,
-          buyerEmail,
-          seats,
-          general,
-          ticketCount,
-          totalAmount
-        }
-      });
     } catch (err) {
       try { db.exec('ROLLBACK'); } catch {}
       if (String(err.message).includes('UNIQUE')) {
@@ -327,6 +392,107 @@ async function handleApi(req, res, urlObj) {
       }
       throw err;
     }
+
+    let payment = { provider: 'demo', status: 'paid', payLink: '' };
+    if (useEcartpay) {
+      try {
+        const origin = getRequestOrigin(req, cfg.appBaseUrl);
+        const ep = await ecartpay.createCheckoutOrder(cfg, {
+          orderCode: code,
+          notifyUrl: `${origin}/api/webhooks/ecartpay`,
+          redirectUrl: `${origin}/evento.html?id=${eventId}&order=${encodeURIComponent(code)}&payment=return`,
+          items: lineItems,
+          customer: { name: buyerName, email: buyerEmail, phone: buyerPhone }
+        });
+        db.prepare('UPDATE orders SET ecartpay_order_id = ?, ecartpay_pay_link = ? WHERE id = ?')
+          .run(ep.ecartpayOrderId, ep.payLink, orderId);
+        payment = { provider: 'ecartpay', status: 'pending', payLink: ep.payLink, ecartpayOrderId: ep.ecartpayOrderId };
+      } catch (err) {
+        // Release seats if eCartPay checkout creation fails
+        db.exec('BEGIN IMMEDIATE');
+        db.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'failed' WHERE id = ?").run(orderId);
+        db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(orderId);
+        db.exec('COMMIT');
+        return sendJson(res, 502, { error: `No se pudo iniciar el pago en eCartPay: ${err.message}` });
+      }
+    }
+
+    return sendJson(res, 201, {
+      order: {
+        id: orderId,
+        code,
+        eventId,
+        eventTitle: eventRow.title,
+        venueName: eventRow.venue_name,
+        eventDate: eventRow.event_date,
+        eventTime: eventRow.event_time,
+        buyerName,
+        buyerEmail,
+        seats,
+        general,
+        ticketCount,
+        totalAmount,
+        paymentProvider: payment.provider,
+        paymentStatus: payment.status
+      },
+      payment
+    });
+  }
+
+  const orderByCodeMatch = pathname.match(/^\/api\/orders\/by-code\/([A-Za-z0-9-]+)$/);
+  if (orderByCodeMatch && method === 'GET') {
+    const code = orderByCodeMatch[1];
+    const row = db.prepare(`
+      SELECT o.*, e.title AS event_title, e.venue_name, e.city, e.event_date, e.event_time
+      FROM orders o
+      JOIN events e ON e.id = o.event_id
+      WHERE o.code = ?
+    `).get(code);
+    if (!row) return sendJson(res, 404, { error: 'Orden no encontrada' });
+
+    let paymentStatus = row.payment_status || 'paid';
+    const cfg = ecartpay.getConfig(db);
+    if (cfg.enabled && row.payment_provider === 'ecartpay' && paymentStatus === 'pending' && row.ecartpay_order_id) {
+      try {
+        const verified = await ecartpay.getOrderStatus(cfg, row.ecartpay_order_id);
+        const st = String(verified?.status || '').toLowerCase();
+        if (['paid', 'completed', 'approved', 'succeeded'].includes(st)) {
+          paymentStatus = 'paid';
+          db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed' WHERE id = ?").run(row.id);
+        } else if (['cancelled', 'canceled', 'failed', 'expired'].includes(st)) {
+          paymentStatus = 'failed';
+          db.exec('BEGIN IMMEDIATE');
+          db.prepare("UPDATE orders SET payment_status = 'failed', status = 'cancelled' WHERE id = ?").run(row.id);
+          db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(row.id);
+          db.exec('COMMIT');
+        }
+      } catch (e) {
+        console.error('[eCartPay status check]', e.message);
+      }
+    }
+
+    return sendJson(res, 200, {
+      order: {
+        id: row.id,
+        code: row.code,
+        eventId: row.event_id,
+        eventTitle: row.event_title,
+        venueName: row.venue_name,
+        city: row.city,
+        eventDate: row.event_date,
+        eventTime: row.event_time,
+        buyerName: row.buyer_name,
+        buyerEmail: row.buyer_email,
+        seats: JSON.parse(row.seats_json || '[]'),
+        general: JSON.parse(row.general_json || '[]'),
+        ticketCount: row.ticket_count,
+        totalAmount: row.total_amount,
+        status: row.status,
+        paymentProvider: row.payment_provider || 'demo',
+        paymentStatus,
+        payLink: row.ecartpay_pay_link || ''
+      }
+    });
   }
 
   if (pathname === '/api/orders/mine' && method === 'GET') {
@@ -362,6 +528,49 @@ async function handleApi(req, res, urlObj) {
   if (pathname.startsWith('/api/admin/')) {
     if (!currentUser || currentUser.role !== 'admin') {
       return sendJson(res, 403, { error: 'Acceso restringido a administradores.' });
+    }
+
+    if (pathname === '/api/admin/payments/ecartpay' && method === 'GET') {
+      const cfg = ecartpay.getConfig(db);
+      const origin = getRequestOrigin(req, cfg.appBaseUrl);
+      return sendJson(res, 200, {
+        enabled: cfg.enabled,
+        configured: cfg.configured,
+        mode: cfg.mode,
+        publicKey: cfg.publicKey,
+        hasPrivateKey: Boolean(cfg.privateKey),
+        hasWebhookSecret: Boolean(cfg.webhookSecret),
+        appBaseUrl: cfg.appBaseUrl,
+        webhookUrl: `${origin}/api/webhooks/ecartpay`,
+        usingEnvVars: Boolean(process.env.ECARTPAY_PUBLIC_KEY && process.env.ECARTPAY_PRIVATE_KEY)
+      });
+    }
+
+    if (pathname === '/api/admin/payments/ecartpay' && method === 'PUT') {
+      const b = await readBody(req);
+      const upsert = db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')");
+      if (b.mode !== undefined) upsert.run('ecartpay_mode', b.mode === 'production' ? 'production' : 'sandbox');
+      if (b.publicKey !== undefined) upsert.run('ecartpay_public_key', String(b.publicKey).trim());
+      if (b.privateKey !== undefined && String(b.privateKey).trim() !== '') {
+        upsert.run('ecartpay_private_key', String(b.privateKey).trim());
+      }
+      if (b.webhookSecret !== undefined && String(b.webhookSecret).trim() !== '') {
+        upsert.run('ecartpay_webhook_secret', String(b.webhookSecret).trim());
+      }
+      if (b.enabled !== undefined) upsert.run('ecartpay_enabled', b.enabled ? '1' : '0');
+      if (b.appBaseUrl !== undefined) upsert.run('app_base_url', String(b.appBaseUrl).trim());
+      const cfg = ecartpay.getConfig(db);
+      return sendJson(res, 200, { ok: true, enabled: cfg.enabled, configured: cfg.configured, mode: cfg.mode });
+    }
+
+    if (pathname === '/api/admin/payments/ecartpay/test' && method === 'POST') {
+      const cfg = ecartpay.getConfig(db);
+      try {
+        await ecartpay.getAuthToken(cfg, true);
+        return sendJson(res, 200, { ok: true, message: `Conexión exitosa con eCartPay (${cfg.mode === 'production' ? 'Producción' : 'Sandbox'}).` });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
     }
 
     if (pathname === '/api/admin/stats' && method === 'GET') {
