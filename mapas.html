@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Vazsquez Producciones — Selección de Boletos</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo-wrap">
+          <img src="assets/logo-vp.png" alt="Vazsquez Producciones" class="brand-logo">
+        </div>
+        <div class="brand-text">
+          <div class="brand-eyebrow">Vazsquez Producciones · Creadores de Emociones</div>
+          <h1 id="venueTitle">Vazsquez Producciones</h1>
+          <p id="venueCity">Selección de asientos</p>
+        </div>
+      </div>
+      <div class="venue-switcher">
+        <div class="theme-toggle" role="group" aria-label="Tema visual">
+          <button type="button" class="theme-btn is-active" data-theme-set="dark">Oscuro</button>
+          <button type="button" class="theme-btn" data-theme-set="mono">Blanco y Negro</button>
+        </div>
+        <select id="venueSelect" class="venue-select" aria-label="Seleccionar teatro"></select>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="map-stage-area">
+        <div id="legendBar" class="legend-bar" aria-label="Zonas del teatro"></div>
+        <div id="mapContainer" class="map-container"></div>
+
+        <div class="map-hint">Rueda del mouse para zoom · Arrastra para mover · Clic para elegir asiento</div>
+
+        <div class="zoom-controls" aria-label="Controles de zoom">
+          <button id="zoomInBtn" class="zoom-btn" type="button" title="Acercar">+</button>
+          <button id="zoomOutBtn" class="zoom-btn" type="button" title="Alejar">−</button>
+          <button id="resetBtn" class="zoom-btn" type="button" title="Ajustar vista" style="font-size:14px">⟲</button>
+        </div>
+      </section>
+
+      <aside id="sidebar" class="sidebar" aria-label="Asientos seleccionados">
+        <div class="sidebar-header">
+          <h2>Tus Boletos</h2>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span id="countBadge" class="count-badge">0 boletos</span>
+            <button id="closeDrawerBtn" class="remove-btn" type="button" aria-label="Cerrar panel" style="display:none">&times;</button>
+          </div>
+        </div>
+        <div id="selectedList" class="selected-list"></div>
+        <div class="sidebar-footer">
+          <div class="venue-stats">
+            <span id="totalSeatsStat">0 asientos totales</span>
+            <span>Máx. 12 boletos</span>
+          </div>
+          <button id="continueBtn" class="btn btn-primary" type="button" disabled>Continuar compra</button>
+          <button id="clearBtn" class="btn btn-secondary" type="button" disabled>Limpiar selección</button>
+        </div>
+      </aside>
+    </main>
+
+    <div class="mobile-bar">
+      <div class="mobile-bar-info">
+        <strong id="mobileBarCount">Sin boletos</strong>
+        <span id="mobileBarSub">Toca los asientos en el mapa</span>
+      </div>
+      <button id="mobileDrawerBtn" class="mobile-bar-btn" type="button">Ver boletos</button>
+    </div>
+  </div>
+
+  <div id="seatTooltip" class="seat-tooltip" role="tooltip"></div>
+
+  <!-- Todos los 19 teatros -->
+  <script src="js/venues/tejolote.js"></script>
+  <script src="js/venues/calderon.js"></script>
+  <script src="js/venues/fray-bartolome.js"></script>
+  <script src="js/venues/aguascalientes.js"></script>
+  <script src="js/venues/morelos-imss.js"></script>
+  <script src="js/venues/clavijero.js"></script>
+  <script src="js/venues/carmelita.js"></script>
+  <script src="js/venues/san-nicolas.js"></script>
+  <script src="js/venues/chaplin.js"></script>
+  <script src="js/venues/slp.js"></script>
+  <script src="js/venues/mexicali.js"></script>
+  <script src="js/venues/tijuana.js"></script>
+  <script src="js/venues/tepic.js"></script>
+  <script src="js/venues/stella-inda.js"></script>
+  <script src="js/venues/saltillo.js"></script>
+  <script src="js/venues/tlaxcala.js"></script>
+  <script src="js/venues/orizaba.js"></script>
+  <script src="js/venues/melpomene.js"></script>
+  <script src="js/venues/lizalde.js"></script>
+
+  <script src="js/seatmap-engine.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

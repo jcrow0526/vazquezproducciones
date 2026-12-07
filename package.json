@@ -1,0 +1,12 @@
+{
+  "name": "vazquezproducciones",
+  "version": "1.0.0",
+  "description": "Cartelera, mapas interactivos SVG de 19 teatros y panel de administración — Vazsquez Producciones",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

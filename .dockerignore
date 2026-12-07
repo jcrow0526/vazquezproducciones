@@ -1,0 +1,7 @@
+.git
+node_modules
+data
+assets/CampoVerde
+assets/WhatsApp Image*.jpeg
+assets/uploads
+*.log

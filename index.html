@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="mono">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vazsquez Producciones — Cartelera y Boletos</title>
+  <link rel="stylesheet" href="css/portal.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-inner">
+      <a href="index.html" class="nav-brand">
+        <div class="nav-logo-box">
+          <img src="assets/logo-vp.png" alt="Vazsquez Producciones">
+        </div>
+        <div>
+          <div class="nav-brand-title">Vazsquez Producciones</div>
+          <div class="nav-brand-sub">Creadores de Emociones.</div>
+        </div>
+      </a>
+
+      <div class="nav-actions">
+        <div class="theme-toggle" role="group" aria-label="Tema">
+          <button type="button" class="theme-btn" data-theme-set="dark">Oscuro</button>
+          <button type="button" class="theme-btn is-active" data-theme-set="mono">Blanco y Negro</button>
+        </div>
+        <a href="admin.html" id="navAdminBtn" class="btn btn-outline btn-sm" style="display:none">Administración</a>
+        <button type="button" id="navTicketsBtn" class="btn btn-ghost btn-sm" style="display:none">Mis Boletos</button>
+        <button type="button" id="navAuthBtn" class="btn btn-primary btn-sm">Iniciar Sesión</button>
+        <button type="button" id="navLogoutBtn" class="btn btn-ghost btn-sm" style="display:none">Salir</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="hero">
+    <img src="assets/logo-vp.png" alt="VP" class="hero-monogram">
+    <div class="hero-eyebrow">Cartelera Oficial · Compra Directa Sin Registro Obligatorio</div>
+    <h1>Vive el Teatro en Primera Fila</h1>
+    <p>Elige tu función, selecciona tus asientos exactos en el mapa interactivo del recinto y recibe tus boletos al instante.</p>
+  </section>
+
+  <main class="container">
+    <div class="filters-bar">
+      <input id="searchInput" class="input" type="search" placeholder="Buscar obra, concierto, teatro o ciudad...">
+      <select id="cityFilter" class="select" aria-label="Filtrar por ciudad">
+        <option value="">Todas las ciudades</option>
+      </select>
+      <div class="cat-pills" id="catPills">
+        <button type="button" class="cat-pill is-active" data-cat="">Todos</button>
+        <button type="button" class="cat-pill" data-cat="Teatro">Teatro</button>
+        <button type="button" class="cat-pill" data-cat="Concierto">Concierto</button>
+        <button type="button" class="cat-pill" data-cat="Comedia">Comedia</button>
+        <button type="button" class="cat-pill" data-cat="Stand-Up">Stand-Up</button>
+        <button type="button" class="cat-pill" data-cat="Infantil">Infantil</button>
+      </div>
+    </div>
+
+    <div id="eventsGrid" class="events-grid">
+      <div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted)">Cargando cartelera...</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <strong>VAZSQUEZ PRODUCCIONES</strong> · CREADORES DE EMOCIONES. ·
+    <a href="mapas.html" style="text-decoration:underline">Ver catálogo de los 19 recintos</a> ·
+    <a href="admin.html" style="text-decoration:underline">Acceso Administradores</a>
+  </footer>
+
+  <!-- Auth Modal (Login / Registro opcional) -->
+  <div id="authModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Tu Cuenta VP</h2>
+        <button type="button" class="close-x" data-close-modal="authModal">&times;</button>
+      </div>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab is-active" data-auth-tab="login">Iniciar Sesión</button>
+        <button type="button" class="auth-tab" data-auth-tab="register">Crear Cuenta</button>
+      </div>
+      <div id="authErr" class="alert-err" style="margin-bottom:12px"></div>
+
+      <form id="loginForm" class="form-grid">
+        <div class="field">
+          <label for="loginEmail">Correo electrónico</label>
+          <input id="loginEmail" class="input" type="email" required placeholder="tu@correo.com">
+        </div>
+        <div class="field">
+          <label for="loginPass">Contraseña</label>
+          <input id="loginPass" class="input" type="password" required placeholder="••••••••">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%">Entrar</button>
+      </form>
+
+      <form id="registerForm" class="form-grid" style="display:none">
+        <div class="field">
+          <label for="regName">Nombre completo</label>
+          <input id="regName" class="input" type="text" required placeholder="Tu nombre">
+        </div>
+        <div class="field">
+          <label for="regEmail">Correo electrónico</label>
+          <input id="regEmail" class="input" type="email" required placeholder="El mismo correo de tus compras">
+        </div>
+        <div class="field">
+          <label for="regPhone">Teléfono (opcional)</label>
+          <input id="regPhone" class="input" type="tel" placeholder="55 0000 0000">
+        </div>
+        <div class="field">
+          <label for="regPass">Contraseña (mín. 6 caracteres)</label>
+          <input id="regPass" class="input" type="password" minlength="6" required placeholder="••••••••">
+        </div>
+        <p style="font-size:11.5px;color:var(--text-muted);line-height:1.5">
+          Si ya compraste boletos sin cuenta usando este correo, se vincularán automáticamente a tu historial.
+        </p>
+        <button type="submit" class="btn btn-primary" style="width:100%">Crear Cuenta</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Mis Boletos Modal -->
+  <div id="ticketsModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2>Mis Boletos e Historial</h2>
+        <button type="button" class="close-x" data-close-modal="ticketsModal">&times;</button>
+      </div>
+      <div id="ticketsList"></div>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/cartelera.js"></script>
+</body>
+</html>

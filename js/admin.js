@@ -1,0 +1,413 @@
+(function () {
+  const { VENUE_CATALOG, api, formatMXN, formatDateES, initTheme, escHtml } = window.VP;
+  initTheme();
+
+  let currentUser = null;
+  let adminEvents = [];
+
+  const loginGate = document.getElementById('adminLoginGate');
+  const adminApp = document.getElementById('adminApp');
+  const adminLogoutBtn = document.getElementById('adminLogoutBtn');
+  const adminLoginForm = document.getElementById('adminLoginForm');
+  const adminLoginErr = document.getElementById('adminLoginErr');
+
+  const eventModal = document.getElementById('eventModal');
+  const userModal = document.getElementById('userModal');
+  const evVenue = document.getElementById('evVenue');
+  const zonePricesBox = document.getElementById('zonePricesBox');
+  const eventForm = document.getElementById('eventForm');
+  const eventFormErr = document.getElementById('eventFormErr');
+  const evPosterUrl = document.getElementById('evPosterUrl');
+  const evPosterFile = document.getElementById('evPosterFile');
+  const evPosterPreview = document.getElementById('evPosterPreview');
+  const evPosterClearBtn = document.getElementById('evPosterClearBtn');
+  const evPosterStatus = document.getElementById('evPosterStatus');
+
+  function updatePosterPreview(url) {
+    const clean = String(url || '').trim();
+    if (clean) {
+      evPosterPreview.style.backgroundImage = `url("${clean.replace(/"/g, '\\"')}")`;
+      evPosterPreview.textContent = '';
+      evPosterClearBtn.style.display = '';
+    } else {
+      evPosterPreview.style.backgroundImage = '';
+      evPosterPreview.textContent = 'Sin foto';
+      evPosterClearBtn.style.display = 'none';
+    }
+  }
+
+  evPosterUrl.addEventListener('input', () => updatePosterPreview(evPosterUrl.value));
+
+  evPosterClearBtn.addEventListener('click', () => {
+    evPosterUrl.value = '';
+    evPosterFile.value = '';
+    evPosterStatus.textContent = 'JPG, PNG o WebP (máx. 6 MB)';
+    updatePosterPreview('');
+  });
+
+  evPosterFile.addEventListener('change', () => {
+    const file = evPosterFile.files && evPosterFile.files[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      evPosterStatus.textContent = 'Error: la imagen supera 6 MB.';
+      return;
+    }
+    evPosterStatus.textContent = 'Subiendo portada...';
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const { url } = await api('/api/admin/upload', {
+          method: 'POST',
+          body: { dataUrl: reader.result }
+        });
+        evPosterUrl.value = url;
+        updatePosterPreview(url);
+        evPosterStatus.textContent = 'Portada lista';
+      } catch (err) {
+        evPosterStatus.textContent = err.message;
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // Populate 19 theaters dropdown
+  evVenue.innerHTML = VENUE_CATALOG.map(v =>
+    `<option value="${v.key}">${escHtml(v.shortName)} — ${escHtml(v.city)}</option>`
+  ).join('');
+
+  function renderZonePriceInputs(venueKey, existingPrices = {}) {
+    const venue = VENUE_CATALOG.find(v => v.key === venueKey) || VENUE_CATALOG[0];
+    zonePricesBox.innerHTML = venue.zones.map(z => {
+      const val = existingPrices[z.id] !== undefined ? existingPrices[z.id] : z.def;
+      return `
+        <div class="field">
+          <label>${escHtml(z.name)}</label>
+          <input type="number" min="0" step="1" class="input zone-price-input" data-zone-id="${z.id}" value="${val}" required>
+        </div>
+      `;
+    }).join('');
+  }
+
+  evVenue.addEventListener('change', () => renderZonePriceInputs(evVenue.value, {}));
+
+  async function loadDashboard() {
+    const [stats, evData, ordData, usrData] = await Promise.all([
+      api('/api/admin/stats'),
+      api('/api/events?all=1'),
+      api('/api/admin/orders'),
+      api('/api/admin/users')
+    ]);
+
+    document.getElementById('kpiEvents').textContent = stats.activeEvents;
+    document.getElementById('kpiTickets').textContent = stats.ticketsSold;
+    document.getElementById('kpiRevenue').textContent = formatMXN(stats.revenue);
+    document.getElementById('kpiUsers').textContent = stats.usersCount;
+
+    adminEvents = evData.events || [];
+    renderEventsTable(adminEvents);
+    renderOrdersTable(ordData.orders || []);
+    renderUsersTable(usrData.users || []);
+  }
+
+  function renderEventsTable(events) {
+    const tbody = document.getElementById('eventsTbody');
+    if (!events.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px">Sin eventos creados aún.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = events.map(ev => {
+      const priceSummary = Object.entries(ev.prices || {})
+        .map(([k, v]) => `${k.toUpperCase()}: ${formatMXN(v)}`)
+        .join(' · ');
+      const statusLabel = ev.status === 'published' ? 'Publicado' : (ev.status === 'draft' ? 'Borrador' : 'Agotado');
+      return `
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:10px">
+              ${ev.posterUrl ? `<img src="${escHtml(ev.posterUrl)}" alt="" class="table-thumb">` : ''}
+              <div>
+                <strong>${escHtml(ev.title)}</strong>
+                <div style="font-size:11px;color:var(--text-muted)">${escHtml(ev.category)}${ev.featured ? ' · ★ Destacado' : ''}</div>
+              </div>
+            </div>
+          </td>
+          <td>
+            <div>${escHtml(ev.venueName)}</div>
+            <div style="font-size:11px;color:var(--text-muted)">${escHtml(ev.city)}</div>
+          </td>
+          <td>
+            <strong>${escHtml(formatDateES(ev.eventDate))}</strong>
+            <div style="font-size:11px;color:var(--text-muted)">${escHtml(ev.eventTime)} hrs</div>
+          </td>
+          <td style="font-size:11.5px">${escHtml(priceSummary)}</td>
+          <td><strong>${ev.soldTickets}</strong></td>
+          <td><span class="badge" style="background:var(--surface-2);color:var(--text)">${statusLabel}</span></td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-outline btn-sm" data-edit-ev="${ev.id}">Editar</button>
+              <a href="evento.html?id=${ev.id}" class="btn btn-ghost btn-sm" target="_blank">Mapa</a>
+              <button type="button" class="btn btn-danger btn-sm" data-del-ev="${ev.id}">Eliminar</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function renderOrdersTable(orders) {
+    const tbody = document.getElementById('ordersTbody');
+    if (!orders.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px">Aún no hay ventas registradas.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = orders.map(o => {
+      const seatsStr = [
+        ...o.seats.map(s => `${s.row}-${s.number}`),
+        ...o.general.map(g => `${g.label} ×${g.qty}`)
+      ].join(', ');
+      return `
+        <tr>
+          <td><span class="ticket-code" style="font-size:11px">${escHtml(o.code)}</span></td>
+          <td>
+            <strong>${escHtml(o.eventTitle)}</strong>
+            <div style="font-size:11px;color:var(--text-muted)">${escHtml(o.venueName)}</div>
+          </td>
+          <td>
+            <div>${escHtml(o.buyerName)}</div>
+            <div style="font-size:11px;color:var(--text-muted)">${escHtml(o.buyerEmail)}</div>
+          </td>
+          <td style="font-size:11.5px">${escHtml(seatsStr)} (${o.ticketCount})</td>
+          <td><strong>${formatMXN(o.totalAmount)}</strong></td>
+          <td>${o.status === 'confirmed' ? 'Confirmada' : 'Cancelada'}</td>
+          <td>
+            ${o.status === 'confirmed'
+              ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-order="${o.id}">Cancelar</button>`
+              : '<span style="color:var(--text-muted);font-size:11px">—</span>'}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function renderUsersTable(users) {
+    const tbody = document.getElementById('usersTbody');
+    tbody.innerHTML = users.map(u => {
+      const isMe = currentUser && u.id === currentUser.id;
+      return `
+        <tr>
+          <td><strong>${escHtml(u.name)}</strong>${isMe ? ' (Tú)' : ''}</td>
+          <td>${escHtml(u.email)}</td>
+          <td>${escHtml(u.phone || '—')}</td>
+          <td><span class="badge" style="background:${u.role === 'admin' ? 'var(--text)' : 'var(--surface-2)'};color:${u.role === 'admin' ? 'var(--bg)' : 'var(--text)'}">${u.role === 'admin' ? 'Admin' : 'Cliente'}</span></td>
+          <td style="font-size:11px;color:var(--text-muted)">${escHtml((u.created_at || '').slice(0, 10))}</td>
+          <td>
+            ${isMe
+              ? '<span style="font-size:11px;color:var(--text-muted)">Cuenta actual</span>'
+              : `<button type="button" class="btn btn-outline btn-sm" data-toggle-role="${u.id}" data-next-role="${u.role === 'admin' ? 'customer' : 'admin'}">${u.role === 'admin' ? 'Quitar Admin' : 'Hacer Admin'}</button>`}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function openEventModal(ev = null) {
+    eventFormErr.style.display = 'none';
+    document.getElementById('eventModalTitle').textContent = ev ? 'Editar Evento y Precios' : 'Nuevo Evento';
+    document.getElementById('evId').value = ev ? ev.id : '';
+    document.getElementById('evTitle').value = ev ? ev.title : '';
+    document.getElementById('evSubtitle').value = ev ? ev.subtitle : '';
+    document.getElementById('evCategory').value = ev ? ev.category : 'Teatro';
+    document.getElementById('evVenue').value = ev ? ev.venueKey : VENUE_CATALOG[0].key;
+    document.getElementById('evDate').value = ev ? ev.eventDate : new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+    document.getElementById('evTime').value = ev ? ev.eventTime : '20:00';
+    document.getElementById('evPromo').value = ev ? ev.promoLabel : '';
+    document.getElementById('evStatus').value = ev ? ev.status : 'published';
+    document.getElementById('evStyle').value = ev ? ev.posterStyle : 'noir';
+    evPosterUrl.value = ev ? (ev.posterUrl || '') : '';
+    evPosterFile.value = '';
+    evPosterStatus.textContent = 'JPG, PNG o WebP (máx. 6 MB)';
+    updatePosterPreview(evPosterUrl.value);
+    document.getElementById('evFeatured').checked = ev ? Boolean(ev.featured) : false;
+    document.getElementById('evDesc').value = ev ? ev.description : '';
+    renderZonePriceInputs(ev ? ev.venueKey : VENUE_CATALOG[0].key, ev ? ev.prices : {});
+    eventModal.classList.add('is-open');
+  }
+
+  document.getElementById('newEventBtn').addEventListener('click', () => openEventModal(null));
+  document.getElementById('newUserBtn').addEventListener('click', () => {
+    document.getElementById('userForm').reset();
+    document.getElementById('userFormErr').style.display = 'none';
+    userModal.classList.add('is-open');
+  });
+
+  // Table action delegates
+  document.getElementById('eventsTbody').addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-edit-ev]');
+    if (editBtn) {
+      const ev = adminEvents.find(x => x.id === Number(editBtn.dataset.editEv));
+      if (ev) openEventModal(ev);
+      return;
+    }
+    const delBtn = e.target.closest('[data-del-ev]');
+    if (delBtn && confirm('¿Eliminar este evento y sus asientos reservados?')) {
+      await api(`/api/admin/events/${delBtn.dataset.delEv}`, { method: 'DELETE' });
+      loadDashboard();
+    }
+  });
+
+  document.getElementById('ordersTbody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-cancel-order]');
+    if (btn && confirm('¿Cancelar esta orden y liberar sus asientos en el mapa?')) {
+      await api(`/api/admin/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' });
+      loadDashboard();
+    }
+  });
+
+  document.getElementById('usersTbody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-toggle-role]');
+    if (btn) {
+      await api(`/api/admin/users/${btn.dataset.toggleRole}/role`, {
+        method: 'PUT',
+        body: { role: btn.dataset.nextRole }
+      });
+      loadDashboard();
+    }
+  });
+
+  // Save event
+  eventForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    eventFormErr.style.display = 'none';
+    const id = document.getElementById('evId').value;
+    const venue = VENUE_CATALOG.find(v => v.key === evVenue.value) || VENUE_CATALOG[0];
+    const prices = {};
+    zonePricesBox.querySelectorAll('.zone-price-input').forEach(inp => {
+      prices[inp.dataset.zoneId] = Number(inp.value || 0);
+    });
+
+    const payload = {
+      title: document.getElementById('evTitle').value,
+      subtitle: document.getElementById('evSubtitle').value,
+      category: document.getElementById('evCategory').value,
+      venueKey: venue.key,
+      venueName: venue.name,
+      city: venue.city,
+      eventDate: document.getElementById('evDate').value,
+      eventTime: document.getElementById('evTime').value,
+      promoLabel: document.getElementById('evPromo').value,
+      status: document.getElementById('evStatus').value,
+      posterStyle: document.getElementById('evStyle').value,
+      posterUrl: evPosterUrl.value.trim(),
+      featured: document.getElementById('evFeatured').checked,
+      description: document.getElementById('evDesc').value,
+      prices
+    };
+
+    try {
+      if (id) {
+        await api(`/api/admin/events/${id}`, { method: 'PUT', body: payload });
+      } else {
+        await api('/api/admin/events', { method: 'POST', body: payload });
+      }
+      eventModal.classList.remove('is-open');
+      loadDashboard();
+    } catch (err) {
+      eventFormErr.textContent = err.message;
+      eventFormErr.style.display = 'block';
+    }
+  });
+
+  // Create user
+  document.getElementById('userForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('userFormErr');
+    errBox.style.display = 'none';
+    try {
+      await api('/api/admin/users', {
+        method: 'POST',
+        body: {
+          name: document.getElementById('uName').value,
+          email: document.getElementById('uEmail').value,
+          phone: document.getElementById('uPhone').value,
+          password: document.getElementById('uPass').value,
+          role: document.getElementById('uRole').value
+        }
+      });
+      userModal.classList.remove('is-open');
+      loadDashboard();
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.style.display = 'block';
+    }
+  });
+
+  // Admin tabs
+  document.querySelectorAll('[data-adm-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.admTab;
+      document.querySelectorAll('[data-adm-tab]').forEach(b => {
+        b.classList.toggle('btn-primary', b === btn);
+        b.classList.toggle('btn-ghost', b !== btn);
+      });
+      document.getElementById('tabEvents').style.display = target === 'events' ? '' : 'none';
+      document.getElementById('tabOrders').style.display = target === 'orders' ? '' : 'none';
+      document.getElementById('tabUsers').style.display = target === 'users' ? '' : 'none';
+    });
+  });
+
+  // Modals close
+  document.querySelectorAll('[data-close-modal]').forEach(btn => {
+    btn.addEventListener('click', () => document.getElementById(btn.dataset.closeModal).classList.remove('is-open'));
+  });
+
+  // Admin login/logout
+  adminLoginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    adminLoginErr.style.display = 'none';
+    try {
+      const { user } = await api('/api/auth/login', {
+        method: 'POST',
+        body: {
+          email: document.getElementById('admEmail').value,
+          password: document.getElementById('admPass').value
+        }
+      });
+      if (user.role !== 'admin') {
+        throw new Error('Esta cuenta no tiene permisos de administrador.');
+      }
+      currentUser = user;
+      showApp();
+    } catch (err) {
+      adminLoginErr.textContent = err.message;
+      adminLoginErr.style.display = 'block';
+    }
+  });
+
+  adminLogoutBtn.addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    currentUser = null;
+    adminApp.style.display = 'none';
+    adminLogoutBtn.style.display = 'none';
+    loginGate.style.display = '';
+  });
+
+  function showApp() {
+    loginGate.style.display = 'none';
+    adminApp.style.display = '';
+    adminLogoutBtn.style.display = '';
+    document.getElementById('adminWelcome').textContent = `Sesión activa: ${currentUser.name} (${currentUser.email})`;
+    loadDashboard();
+  }
+
+  // Boot check
+  api('/api/auth/me')
+    .then(({ user }) => {
+      if (user && user.role === 'admin') {
+        currentUser = user;
+        showApp();
+      } else {
+        loginGate.style.display = '';
+      }
+    })
+    .catch(() => { loginGate.style.display = ''; });
+})();

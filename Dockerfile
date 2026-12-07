@@ -1,0 +1,18 @@
+FROM node:24-alpine
+
+WORKDIR /app
+
+COPY package.json ./
+COPY server.js ./
+COPY db ./db
+COPY css ./css
+COPY js ./js
+COPY index.html evento.html admin.html mapas.html ./
+COPY assets/logo-vp.png assets/icon.svg ./assets/
+
+RUN mkdir -p /app/data /app/assets/uploads
+
+ENV PORT=3000
+EXPOSE 3000
+
+CMD ["node", "server.js"]

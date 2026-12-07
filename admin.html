@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="mono">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Administración — Vazsquez Producciones</title>
+  <link rel="stylesheet" href="css/portal.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-inner">
+      <a href="index.html" class="nav-brand">
+        <div class="nav-logo-box">
+          <img src="assets/logo-vp.png" alt="Vazsquez Producciones">
+        </div>
+        <div>
+          <div class="nav-brand-title">Panel de Administración</div>
+          <div class="nav-brand-sub">Vazsquez Producciones</div>
+        </div>
+      </a>
+
+      <div class="nav-actions">
+        <div class="theme-toggle" role="group" aria-label="Tema">
+          <button type="button" class="theme-btn" data-theme-set="dark">Oscuro</button>
+          <button type="button" class="theme-btn is-active" data-theme-set="mono">Blanco y Negro</button>
+        </div>
+        <a href="index.html" class="btn btn-ghost btn-sm">Ver Cartelera</a>
+        <button type="button" id="adminLogoutBtn" class="btn btn-outline btn-sm" style="display:none">Cerrar Sesión</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Admin Login Gate -->
+  <section id="adminLoginGate" class="container" style="max-width:440px;padding-top:56px;display:none">
+    <div style="padding:28px;border-radius:16px;background:var(--surface);border:1px solid var(--border-strong)">
+      <div style="text-align:center;margin-bottom:18px">
+        <img src="assets/logo-vp.png" alt="VP" class="hero-monogram" style="width:76px;height:76px;margin-bottom:8px">
+        <h1 style="font-family:var(--font-serif);font-size:28px">Acceso Administrativo</h1>
+        <p style="font-size:12px;color:var(--text-muted);margin-top:4px">Inicia sesión con una cuenta de administrador</p>
+      </div>
+      <div id="adminLoginErr" class="alert-err" style="margin-bottom:12px"></div>
+      <form id="adminLoginForm" class="form-grid">
+        <div class="field">
+          <label for="admEmail">Correo administrador</label>
+          <input id="admEmail" class="input" type="email" required value="admin@vazsquezproducciones.com">
+        </div>
+        <div class="field">
+          <label for="admPass">Contraseña</label>
+          <input id="admPass" class="input" type="password" required placeholder="••••••••">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%">Entrar al Panel</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Admin Dashboard -->
+  <main id="adminApp" class="container" style="display:none;padding-top:24px">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+      <div>
+        <h1 style="font-family:var(--font-serif);font-size:34px;line-height:1.1">Control de Cartelera</h1>
+        <p id="adminWelcome" style="font-size:12.5px;color:var(--text-muted);margin-top:4px"></p>
+      </div>
+      <button type="button" id="newEventBtn" class="btn btn-primary">+ Nuevo Evento</button>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Eventos Publicados</div>
+        <div class="kpi-value" id="kpiEvents">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Boletos Vendidos</div>
+        <div class="kpi-value" id="kpiTickets">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Ingresos Totales</div>
+        <div class="kpi-value" id="kpiRevenue">$0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Usuarios Registrados</div>
+        <div class="kpi-value" id="kpiUsers">0</div>
+      </div>
+    </div>
+
+    <div class="admin-tabs">
+      <button type="button" class="btn btn-primary btn-sm" data-adm-tab="events">Eventos y Precios</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="orders">Ventas / Órdenes</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="users">Usuarios y Roles</button>
+    </div>
+
+    <!-- Tab: Events -->
+    <section id="tabEvents">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Evento</th>
+              <th>Recinto / Ciudad</th>
+              <th>Fecha y Hora</th>
+              <th>Precios por Zona</th>
+              <th>Vendidos</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="eventsTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab: Orders -->
+    <section id="tabOrders" style="display:none">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Evento</th>
+              <th>Comprador</th>
+              <th>Lugares</th>
+              <th>Total</th>
+              <th>Estado</th>
+              <th>Acción</th>
+            </tr>
+          </thead>
+          <tbody id="ordersTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab: Users -->
+    <section id="tabUsers" style="display:none">
+      <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
+        <button type="button" id="newUserBtn" class="btn btn-outline btn-sm">+ Crear Usuario / Admin</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Nombre</th>
+              <th>Correo</th>
+              <th>Teléfono</th>
+              <th>Rol</th>
+              <th>Registro</th>
+              <th>Permisos</th>
+            </tr>
+          </thead>
+          <tbody id="usersTbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Event Create/Edit Modal -->
+  <div id="eventModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2 id="eventModalTitle">Nuevo Evento</h2>
+        <button type="button" class="close-x" data-close-modal="eventModal">&times;</button>
+      </div>
+      <div id="eventFormErr" class="alert-err" style="margin-bottom:12px"></div>
+      <form id="eventForm" class="form-grid">
+        <input type="hidden" id="evId">
+        <div class="form-row-2">
+          <div class="field">
+            <label for="evTitle">Nombre del evento</label>
+            <input id="evTitle" class="input" type="text" required placeholder="Ej. Noche de Gala">
+          </div>
+          <div class="field">
+            <label for="evSubtitle">Subtítulo / Artista</label>
+            <input id="evSubtitle" class="input" type="text" placeholder="Ej. Gira Nacional 2026">
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="evVenue">Teatro / Recinto (19 mapas disponibles)</label>
+            <select id="evVenue" class="select" required></select>
+          </div>
+          <div class="field">
+            <label for="evCategory">Categoría</label>
+            <select id="evCategory" class="select">
+              <option value="Teatro">Teatro</option>
+              <option value="Concierto">Concierto</option>
+              <option value="Comedia">Comedia</option>
+              <option value="Stand-Up">Stand-Up</option>
+              <option value="Infantil">Infantil</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="evDate">Fecha de la función</label>
+            <input id="evDate" class="input" type="date" required>
+          </div>
+          <div class="field">
+            <label for="evTime">Hora</label>
+            <input id="evTime" class="input" type="time" required value="20:00">
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Precios por Zona (MXN)</label>
+          <div id="zonePricesBox" class="zone-prices-box"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="evPromo">Etiqueta / Promoción (opcional)</label>
+            <input id="evPromo" class="input" type="text" placeholder="Ej. 2x$599 VIP · Preventa">
+          </div>
+          <div class="field">
+            <label for="evStatus">Estado</label>
+            <select id="evStatus" class="select">
+              <option value="published">Publicado (Visible en cartelera)</option>
+              <option value="draft">Borrador (Oculto)</option>
+              <option value="sold_out">Agotado</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Foto de Portada del Evento</label>
+          <div class="poster-uploader">
+            <div id="evPosterPreview" class="poster-preview">Sin foto</div>
+            <div class="poster-upload-controls">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <label class="btn btn-outline btn-sm" style="margin:0;cursor:pointer">
+                  Subir imagen
+                  <input id="evPosterFile" type="file" accept="image/png,image/jpeg,image/webp" style="display:none">
+                </label>
+                <button type="button" id="evPosterClearBtn" class="btn btn-ghost btn-sm" style="display:none">Quitar foto</button>
+                <span id="evPosterStatus" style="font-size:11px;color:var(--text-muted)">JPG, PNG o WebP (máx. 6 MB)</span>
+              </div>
+              <input id="evPosterUrl" class="input" type="text" placeholder="O pega la URL de una imagen (https://...)">
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="evStyle">Fondo si no hay foto</label>
+            <select id="evStyle" class="select">
+              <option value="noir">Negro Editorial</option>
+              <option value="gold">Dorado Gala</option>
+              <option value="crimson">Carmesí Teatro</option>
+              <option value="silver">Plata Clásico</option>
+            </select>
+          </div>
+          <div class="field" style="display:flex;align-items:center;gap:8px;padding-top:22px">
+            <input id="evFeatured" type="checkbox" style="width:18px;height:18px">
+            <label for="evFeatured" style="margin:0;cursor:pointer">Destacar al inicio de la cartelera</label>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="evDesc">Descripción</label>
+          <textarea id="evDesc" class="textarea" rows="3" placeholder="Sinopsis o detalles del evento..."></textarea>
+        </div>
+
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:6px">
+          <button type="button" class="btn btn-ghost" data-close-modal="eventModal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Evento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- New User / Admin Modal -->
+  <div id="userModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Nuevo Usuario</h2>
+        <button type="button" class="close-x" data-close-modal="userModal">&times;</button>
+      </div>
+      <div id="userFormErr" class="alert-err" style="margin-bottom:12px"></div>
+      <form id="userForm" class="form-grid">
+        <div class="field">
+          <label for="uName">Nombre completo</label>
+          <input id="uName" class="input" type="text" required>
+        </div>
+        <div class="field">
+          <label for="uEmail">Correo</label>
+          <input id="uEmail" class="input" type="email" required>
+        </div>
+        <div class="field">
+          <label for="uPhone">Teléfono</label>
+          <input id="uPhone" class="input" type="tel">
+        </div>
+        <div class="field">
+          <label for="uPass">Contraseña (mín. 6 caracteres)</label>
+          <input id="uPass" class="input" type="password" minlength="6" required>
+        </div>
+        <div class="field">
+          <label for="uRole">Rol</label>
+          <select id="uRole" class="select">
+            <option value="admin">Administrador (Acceso completo)</option>
+            <option value="customer">Cliente</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%">Crear Usuario</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>

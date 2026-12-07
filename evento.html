@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="mono">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Seleccionar Asientos — Vazsquez Producciones</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <style>
+    .checkout-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 70;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .checkout-modal.is-open { display: flex; }
+    .checkout-card {
+      width: 100%;
+      max-width: 480px;
+      max-height: 92dvh;
+      overflow-y: auto;
+      border-radius: 16px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border-gold);
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    }
+    .checkout-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .checkout-head h2 {
+      font-family: var(--font-serif);
+      font-size: 24px;
+      font-weight: 600;
+    }
+    .c-field { margin-bottom: 11px; }
+    .c-field label {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .c-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+    }
+    .c-err {
+      padding: 9px 12px;
+      border-radius: 9px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #ef4444;
+      font-size: 12px;
+      margin-bottom: 10px;
+      display: none;
+    }
+    .c-ok {
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      color: #16a34a;
+      font-size: 12px;
+      margin-top: 10px;
+    }
+    .ticket-box {
+      padding: 16px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px dashed var(--border-gold);
+      margin-bottom: 16px;
+    }
+    .ticket-code-pill {
+      display: inline-block;
+      font-family: monospace;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      padding: 5px 12px;
+      border-radius: 7px;
+      background: var(--text);
+      color: var(--bg);
+      margin-bottom: 10px;
+    }
+    .post-signup-box {
+      padding: 15px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text);
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <a href="index.html" class="brand-logo-wrap" title="Volver a Cartelera">
+          <img src="assets/logo-vp.png" alt="Vazsquez Producciones" class="brand-logo">
+        </a>
+        <div class="brand-text">
+          <div class="brand-eyebrow" id="eventDateBadge">Vazsquez Producciones</div>
+          <h1 id="venueTitle">Cargando evento...</h1>
+          <p id="venueCity">Selecciona tus asientos</p>
+        </div>
+      </div>
+      <div class="venue-switcher">
+        <a href="index.html" class="back-link">&larr; Cartelera</a>
+        <div class="theme-toggle" role="group" aria-label="Tema visual">
+          <button type="button" class="theme-btn" data-theme-set="dark">Oscuro</button>
+          <button type="button" class="theme-btn is-active" data-theme-set="mono">Blanco y Negro</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="map-stage-area">
+        <div id="legendBar" class="legend-bar" aria-label="Zonas y precios"></div>
+        <div id="mapContainer" class="map-container"></div>
+
+        <div class="map-hint">Rueda del mouse para zoom · Arrastra para mover · Clic para elegir asiento</div>
+
+        <div class="zoom-controls" aria-label="Controles de zoom">
+          <button id="zoomInBtn" class="zoom-btn" type="button" title="Acercar">+</button>
+          <button id="zoomOutBtn" class="zoom-btn" type="button" title="Alejar">−</button>
+          <button id="resetBtn" class="zoom-btn" type="button" title="Ajustar vista" style="font-size:14px">⟲</button>
+        </div>
+      </section>
+
+      <aside id="sidebar" class="sidebar" aria-label="Resumen de boletos">
+        <div class="sidebar-header">
+          <h2>Tus Boletos</h2>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span id="countBadge" class="count-badge">0 boletos</span>
+            <button id="closeDrawerBtn" class="remove-btn" type="button" aria-label="Cerrar panel" style="display:none">&times;</button>
+          </div>
+        </div>
+        <div id="selectedList" class="selected-list"></div>
+        <div class="sidebar-footer">
+          <div class="venue-stats">
+            <span id="totalSeatsStat">Total a pagar</span>
+            <strong id="totalAmountText" style="font-size:16px;color:var(--text)">$0</strong>
+          </div>
+          <button id="continueBtn" class="btn btn-primary" type="button" disabled>Finalizar compra</button>
+          <button id="clearBtn" class="btn btn-secondary" type="button" disabled>Limpiar selección</button>
+        </div>
+      </aside>
+    </main>
+
+    <div class="mobile-bar">
+      <div class="mobile-bar-info">
+        <strong id="mobileBarCount">Sin boletos · $0</strong>
+        <span id="mobileBarSub">Toca los asientos en el mapa</span>
+      </div>
+      <button id="mobileDrawerBtn" class="mobile-bar-btn" type="button">Ver / Comprar</button>
+    </div>
+  </div>
+
+  <div id="seatTooltip" class="seat-tooltip" role="tooltip"></div>
+
+  <!-- Guest Checkout & Post-Purchase Optional Account Creation Modal -->
+  <div id="checkoutModal" class="checkout-modal" role="dialog" aria-modal="true">
+    <div class="checkout-card">
+      <!-- Step 1: Guest/User Checkout Form -->
+      <div id="checkoutStep1">
+        <div class="checkout-head">
+          <h2>Confirmar Compra</h2>
+          <button type="button" id="closeCheckoutBtn" class="remove-btn" style="font-size:24px">&times;</button>
+        </div>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:14px;line-height:1.5">
+          No necesitas cuenta para comprar. Ingresa tus datos para emitir tus boletos digitales al instante.
+        </p>
+        <div id="checkoutSummary" class="ticket-box" style="font-size:12px"></div>
+        <div id="checkoutErr" class="c-err"></div>
+        <form id="checkoutForm">
+          <div class="c-field">
+            <label for="buyerName">Nombre completo</label>
+            <input id="buyerName" class="c-input" type="text" required placeholder="Ej. María González">
+          </div>
+          <div class="c-field">
+            <label for="buyerEmail">Correo electrónico (donde se guarda tu historial)</label>
+            <input id="buyerEmail" class="c-input" type="email" required placeholder="tu@correo.com">
+          </div>
+          <div class="c-field">
+            <label for="buyerPhone">Teléfono / WhatsApp (opcional)</label>
+            <input id="buyerPhone" class="c-input" type="tel" placeholder="55 0000 0000">
+          </div>
+          <button id="confirmOrderBtn" type="submit" class="btn btn-primary" style="margin-top:6px">Confirmar y emitir boletos</button>
+        </form>
+      </div>
+
+      <!-- Step 2: Digital Ticket + Optional 1-click Account Creation -->
+      <div id="checkoutStep2" style="display:none">
+        <div class="checkout-head">
+          <h2>¡Boletos Confirmados!</h2>
+          <button type="button" id="closeSuccessBtn" class="remove-btn" style="font-size:24px">&times;</button>
+        </div>
+        <div id="digitalTicketBox" class="ticket-box"></div>
+
+        <div id="postPurchaseSignup" class="post-signup-box" style="display:none">
+          <h3 style="font-family:var(--font-serif);font-size:20px;margin-bottom:4px">¿Quieres guardar tus boletos e historial?</h3>
+          <p style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
+            Crea una contraseña ahora con el correo <strong id="signupEmailPreview"></strong> y tendrás acceso permanente a todos los boletos comprados con este correo.
+          </p>
+          <div id="postSignupErr" class="c-err"></div>
+          <form id="postSignupForm">
+            <div class="c-field">
+              <label for="postSignupPass">Elige una contraseña (mín. 6 caracteres)</label>
+              <input id="postSignupPass" class="c-input" type="password" minlength="6" required placeholder="••••••••">
+            </div>
+            <button type="submit" class="btn btn-primary">Crear mi cuenta y vincular boletos</button>
+          </form>
+          <div id="postSignupDone" class="c-ok" style="display:none"></div>
+        </div>
+
+        <div style="display:flex;gap:8px">
+          <a href="index.html" class="btn btn-secondary" style="text-align:center;text-decoration:none">Volver a Cartelera</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Todos los 19 teatros -->
+  <script src="js/venues/tejolote.js"></script>
+  <script src="js/venues/calderon.js"></script>
+  <script src="js/venues/fray-bartolome.js"></script>
+  <script src="js/venues/aguascalientes.js"></script>
+  <script src="js/venues/morelos-imss.js"></script>
+  <script src="js/venues/clavijero.js"></script>
+  <script src="js/venues/carmelita.js"></script>
+  <script src="js/venues/san-nicolas.js"></script>
+  <script src="js/venues/chaplin.js"></script>
+  <script src="js/venues/slp.js"></script>
+  <script src="js/venues/mexicali.js"></script>
+  <script src="js/venues/tijuana.js"></script>
+  <script src="js/venues/tepic.js"></script>
+  <script src="js/venues/stella-inda.js"></script>
+  <script src="js/venues/saltillo.js"></script>
+  <script src="js/venues/tlaxcala.js"></script>
+  <script src="js/venues/orizaba.js"></script>
+  <script src="js/venues/melpomene.js"></script>
+  <script src="js/venues/lizalde.js"></script>
+
+  <script src="js/api.js"></script>
+  <script src="js/seatmap-engine.js"></script>
+  <script src="js/evento.js"></script>
+</body>
+</html>
