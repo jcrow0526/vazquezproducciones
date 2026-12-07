@@ -104,7 +104,36 @@ try {
   if (!ordCols.some(c => c.name === 'ecartpay_pay_link')) {
     db.exec("ALTER TABLE orders ADD COLUMN ecartpay_pay_link TEXT DEFAULT ''");
   }
+  if (!ordCols.some(c => c.name === 'expires_at')) {
+    db.exec("ALTER TABLE orders ADD COLUMN expires_at TEXT DEFAULT ''");
+  }
 } catch (_) {}
+
+function releaseExpiredPendingOrders() {
+  const nowIso = new Date().toISOString();
+  const expired = db.prepare(`
+    SELECT id FROM orders
+    WHERE payment_status = 'pending'
+      AND status = 'confirmed'
+      AND expires_at != ''
+      AND expires_at < ?
+  `).all(nowIso);
+  if (!expired.length) return 0;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const upd = db.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'expired' WHERE id = ?");
+    const del = db.prepare('DELETE FROM reserved_seats WHERE order_id = ?');
+    for (const row of expired) {
+      upd.run(row.id);
+      del.run(row.id);
+    }
+    db.exec('COMMIT');
+    return expired.length;
+  } catch {
+    try { db.exec('ROLLBACK'); } catch {}
+    return 0;
+  }
+}
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -296,5 +325,6 @@ module.exports = {
   verifyPassword,
   createSession,
   getSessionUser,
-  deleteSession
+  deleteSession,
+  releaseExpiredPendingOrders
 };

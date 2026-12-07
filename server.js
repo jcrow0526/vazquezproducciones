@@ -9,12 +9,73 @@ const {
   verifyPassword,
   createSession,
   getSessionUser,
-  deleteSession
+  deleteSession,
+  releaseExpiredPendingOrders
 } = require('./db/database');
 const ecartpay = require('./services/ecartpay');
+const { getVenue } = require('./services/venue-registry');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = __dirname;
+const PENDING_HOLD_MINUTES = 15;
+
+// Release expired pending eCartPay holds every 60s
+setInterval(() => releaseExpiredPendingOrders(), 60 * 1000).unref();
+
+// Sliding-window in-memory rate limiter
+const rateBuckets = new Map();
+function checkRateLimit(bucketKey, maxHits, windowMs) {
+  const now = Date.now();
+  const list = (rateBuckets.get(bucketKey) || []).filter(ts => now - ts < windowMs);
+  if (list.length >= maxHits) {
+    rateBuckets.set(bucketKey, list);
+    return false;
+  }
+  list.push(now);
+  rateBuckets.set(bucketKey, list);
+  return true;
+}
+
+function getClientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || req.socket?.remoteAddress || 'unknown';
+}
+
+function isSecureRequest(req) {
+  return String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https';
+}
+
+function buildSessionCookie(req, token, maxAgeSec) {
+  const secure = isSecureRequest(req) ? '; Secure' : '';
+  return `vp_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+}
+
+function isValidPosterUrl(url) {
+  if (!url) return true;
+  if (url.startsWith('/assets/')) return !url.includes('..');
+  return /^https?:\/\/[^\s"'<>]+$/i.test(url);
+}
+
+function hasValidImageMagicBytes(buf, ext) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  if (ext === 'png') return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+  if (ext === 'jpg') return buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF;
+  if (ext === 'webp') return buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
+  return false;
+}
+
+function maskEmail(email) {
+  const [user, dom] = String(email || '').split('@');
+  if (!user || !dom) return '***';
+  return `${user.slice(0, 2)}***@${dom}`;
+}
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+};
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -46,6 +107,7 @@ function parseCookies(req) {
 function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     ...extraHeaders
@@ -130,6 +192,7 @@ function serveStatic(req, res, pathname) {
     }
     const ext = path.extname(absPath).toLowerCase();
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300'
     });
@@ -149,14 +212,17 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (pathname === '/api/auth/register' && method === 'POST') {
+    if (!checkRateLimit(`auth:${getClientIp(req)}`, 15, 15 * 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Demasiados intentos. Espera unos minutos e intenta de nuevo.' });
+    }
     const body = await readBody(req);
     const name = String(body.name || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
     const phone = String(body.phone || '').trim();
     const password = String(body.password || '');
 
-    if (!name || !email || password.length < 6) {
-      return sendJson(res, 400, { error: 'Completa tu nombre, correo y una contraseña de al menos 6 caracteres.' });
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 6) {
+      return sendJson(res, 400, { error: 'Completa tu nombre, un correo válido y una contraseña de al menos 6 caracteres.' });
     }
     const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
     if (existing) {
@@ -174,11 +240,14 @@ async function handleApi(req, res, urlObj) {
     const session = createSession(userId);
     const user = { id: userId, name, email, phone, role: 'customer' };
     return sendJson(res, 201, { user }, {
-      'Set-Cookie': `vp_session=${session.token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 86400}`
+      'Set-Cookie': buildSessionCookie(req, session.token, 7 * 86400)
     });
   }
 
   if (pathname === '/api/auth/login' && method === 'POST') {
+    if (!checkRateLimit(`auth:${getClientIp(req)}`, 15, 15 * 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Demasiados intentos de inicio de sesión. Espera unos minutos.' });
+    }
     const body = await readBody(req);
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
@@ -189,14 +258,14 @@ async function handleApi(req, res, urlObj) {
     const session = createSession(row.id);
     const user = { id: row.id, name: row.name, email: row.email, phone: row.phone, role: row.role };
     return sendJson(res, 200, { user }, {
-      'Set-Cookie': `vp_session=${session.token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 86400}`
+      'Set-Cookie': buildSessionCookie(req, session.token, 7 * 86400)
     });
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
     deleteSession(cookies.vp_session);
     return sendJson(res, 200, { ok: true }, {
-      'Set-Cookie': 'vp_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0'
+      'Set-Cookie': buildSessionCookie(req, '', 0)
     });
   }
 
@@ -216,6 +285,7 @@ async function handleApi(req, res, urlObj) {
 
   const eventMatch = pathname.match(/^\/api\/events\/(\d+)$/);
   if (eventMatch && method === 'GET') {
+    releaseExpiredPendingOrders();
     const eventId = Number(eventMatch[1]);
     const row = db.prepare(`
       SELECT e.*,
@@ -259,6 +329,9 @@ async function handleApi(req, res, urlObj) {
 
   if (pathname === '/api/webhooks/ecartpay' && method === 'POST') {
     const cfg = ecartpay.getConfig(db);
+    if (!cfg.enabled) {
+      return sendJson(res, 400, { error: 'eCartPay no está activo.' });
+    }
     const rawBody = await readRawBody(req, 1e6);
     const sig = req.headers['x-ecartpay-signature'] || req.headers['x-webhook-signature'] || '';
     if (!ecartpay.verifyWebhookSignature(rawBody, sig, cfg.webhookSecret)) {
@@ -273,23 +346,26 @@ async function handleApi(req, res, urlObj) {
       ? db.prepare('SELECT * FROM orders WHERE code = ?').get(refCode)
       : (epId ? db.prepare('SELECT * FROM orders WHERE ecartpay_order_id = ?').get(epId) : null);
 
-    if (!orderRow) {
+    if (!orderRow || orderRow.payment_provider !== 'ecartpay') {
       return sendJson(res, 200, { received: true, matched: false });
     }
 
-    let remoteStatus = String(payload.status || payload.data?.status || '').toLowerCase();
-    // Double-check directly with eCartPay API when possible
-    if (cfg.enabled && (epId || orderRow.ecartpay_order_id)) {
-      try {
-        const verified = await ecartpay.getOrderStatus(cfg, epId || orderRow.ecartpay_order_id);
-        if (verified && verified.status) remoteStatus = String(verified.status).toLowerCase();
-      } catch (e) {
-        console.error('[eCartPay webhook verify]', e.message);
-      }
+    // Never trust webhook payload alone: always verify live status with eCartPay API
+    const remoteOrderId = orderRow.ecartpay_order_id || epId;
+    if (!remoteOrderId) {
+      return sendJson(res, 400, { error: 'Orden sin identificador de eCartPay.' });
+    }
+    let remoteStatus = '';
+    try {
+      const verified = await ecartpay.getOrderStatus(cfg, remoteOrderId);
+      remoteStatus = String(verified?.status || '').toLowerCase();
+    } catch (e) {
+      console.error('[eCartPay webhook verify]', e.message);
+      return sendJson(res, 502, { error: 'No se pudo verificar el estado del pago con eCartPay.' });
     }
 
     if (['paid', 'completed', 'approved', 'succeeded'].includes(remoteStatus)) {
-      db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed' WHERE id = ?").run(orderRow.id);
+      db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed', expires_at = '' WHERE id = ?").run(orderRow.id);
     } else if (['cancelled', 'canceled', 'failed', 'expired', 'refunded'].includes(remoteStatus)) {
       db.exec('BEGIN IMMEDIATE');
       db.prepare("UPDATE orders SET payment_status = 'failed', status = 'cancelled' WHERE id = ?").run(orderRow.id);
@@ -300,21 +376,25 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { received: true, matched: true, status: remoteStatus });
   }
 
-  // === ORDERS ===
+  // === ORDERS (HARDENED AGAINST DOUBLE-BOOKING, OVERSELLING & PRICE SPOOFING) ===
   if (pathname === '/api/orders' && method === 'POST') {
+    if (!checkRateLimit(`orders:${getClientIp(req)}`, 25, 10 * 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Demasiadas solicitudes de compra. Espera un momento e intenta de nuevo.' });
+    }
+
     const body = await readBody(req);
     const eventId = Number(body.eventId);
-    const seats = Array.isArray(body.seats) ? body.seats : [];
-    const general = Array.isArray(body.general) ? body.general : [];
+    const rawSeats = Array.isArray(body.seats) ? body.seats : [];
+    const rawGeneral = Array.isArray(body.general) ? body.general : [];
     const buyerName = String(body.buyerName || (currentUser ? currentUser.name : '')).trim();
     const buyerEmail = String(body.buyerEmail || (currentUser ? currentUser.email : '')).trim().toLowerCase();
     const buyerPhone = String(body.buyerPhone || (currentUser ? currentUser.phone : '')).trim();
 
-    if (!eventId || (seats.length === 0 && general.length === 0)) {
+    if (!eventId || (rawSeats.length === 0 && rawGeneral.length === 0)) {
       return sendJson(res, 400, { error: 'Selecciona al menos un asiento o boleto.' });
     }
-    if (!buyerName || !buyerEmail) {
-      return sendJson(res, 400, { error: 'Ingresa nombre y correo para emitir tus boletos.' });
+    if (!buyerName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
+      return sendJson(res, 400, { error: 'Ingresa un nombre y correo electrónico válido para emitir tus boletos.' });
     }
 
     const eventRow = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
@@ -322,49 +402,125 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 400, { error: 'Este evento no está disponible para compra.' });
     }
 
+    const venueDef = getVenue(eventRow.venue_key);
+    if (!venueDef) {
+      return sendJson(res, 500, { error: 'Configuración de recinto no encontrada en el servidor.' });
+    }
+
     const prices = JSON.parse(eventRow.prices_json || '{}');
+
+    // 1. Authoritatively validate every numbered seat (ignore client-supplied zone/row/number/price!)
+    const seenSeatIds = new Set();
+    const verifiedSeats = [];
+    const lineItems = [];
     let totalAmount = 0;
     let ticketCount = 0;
-    const lineItems = [];
 
-    for (const s of seats) {
-      const p = Number(prices[s.zone] ?? 0);
-      totalAmount += p;
+    for (const s of rawSeats) {
+      const seatId = String(s?.id || '').trim();
+      if (!seatId || seenSeatIds.has(seatId)) {
+        return sendJson(res, 400, { error: 'Selección de asientos inválida o duplicada.' });
+      }
+      const realSeat = venueDef.seatMap.get(seatId);
+      if (!realSeat) {
+        return sendJson(res, 400, { error: `El asiento "${seatId}" no existe en este recinto.` });
+      }
+      const unitPrice = Number(prices[realSeat.zone]);
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        return sendJson(res, 400, { error: `La zona "${realSeat.zone}" no tiene un precio válido configurado.` });
+      }
+      seenSeatIds.add(seatId);
+      verifiedSeats.push(realSeat);
+      totalAmount += unitPrice;
       ticketCount += 1;
       lineItems.push({
-        name: `${eventRow.title} — ${String(s.zone || '').toUpperCase()} (Fila ${s.row} Asiento ${s.number})`,
+        name: `${eventRow.title} — ${realSeat.zone.toUpperCase()} (Fila ${realSeat.row} Asiento ${realSeat.number})`,
         quantity: 1,
-        price: p
+        price: unitPrice
       });
     }
-    for (const g of general) {
-      const qty = Math.max(0, Math.floor(Number(g.qty || 0)));
-      const p = Number(prices[g.zone] ?? 0);
-      totalAmount += p * qty;
-      ticketCount += qty;
-      if (qty > 0) {
-        lineItems.push({
-          name: `${eventRow.title} — ${g.label || 'General'}`,
-          quantity: qty,
-          price: p
-        });
+
+    // 2. Authoritatively validate every General Admission area (aggregate duplicates & check integer qty)
+    const generalByArea = new Map();
+    for (const g of rawGeneral) {
+      const areaId = String(g?.areaId || '').trim();
+      const qty = Number(g?.qty);
+      if (!areaId || !Number.isInteger(qty) || qty <= 0) {
+        return sendJson(res, 400, { error: 'Cantidad inválida para zona sin numeración.' });
       }
+      const realArea = venueDef.generalMap.get(areaId);
+      if (!realArea) {
+        return sendJson(res, 400, { error: `La zona general "${areaId}" no existe en este recinto.` });
+      }
+      generalByArea.set(areaId, (generalByArea.get(areaId) || 0) + qty);
+    }
+
+    const verifiedGeneral = [];
+    for (const [areaId, qty] of generalByArea.entries()) {
+      const realArea = venueDef.generalMap.get(areaId);
+      const unitPrice = Number(prices[realArea.zone]);
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        return sendJson(res, 400, { error: `La zona "${realArea.zone}" no tiene un precio válido configurado.` });
+      }
+      verifiedGeneral.push({
+        areaId: realArea.id,
+        label: realArea.label,
+        zone: realArea.zone,
+        qty
+      });
+      totalAmount += unitPrice * qty;
+      ticketCount += qty;
+      lineItems.push({
+        name: `${eventRow.title} — ${realArea.label}`,
+        quantity: qty,
+        price: unitPrice
+      });
     }
 
     if (ticketCount === 0 || ticketCount > 12) {
-      return sendJson(res, 400, { error: 'Cantidad de boletos inválida (máximo 12 por orden).' });
+      return sendJson(res, 400, { error: 'Cantidad de boletos inválida (mínimo 1, máximo 12 por orden).' });
     }
+
+    // Release any expired pending holds before atomic reservation
+    releaseExpiredPendingOrders();
 
     const cfg = ecartpay.getConfig(db);
     const useEcartpay = cfg.enabled;
-    const code = 'VP-' + new Date().getFullYear() + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    const code = 'VP-' + new Date().getFullYear() + '-' + crypto.randomBytes(5).toString('hex').toUpperCase();
+    const expiresAt = useEcartpay ? new Date(Date.now() + PENDING_HOLD_MINUTES * 60 * 1000).toISOString() : '';
 
     let orderId;
     try {
       db.exec('BEGIN IMMEDIATE');
+
+      // Atomic General Admission capacity check (prevents overselling under concurrency!)
+      if (verifiedGeneral.length > 0) {
+        const activeGenOrders = db.prepare("SELECT general_json FROM orders WHERE event_id = ? AND status = 'confirmed'").all(eventId);
+        const soldByArea = {};
+        for (const row of activeGenOrders) {
+          try {
+            const arr = JSON.parse(row.general_json || '[]');
+            for (const item of arr) {
+              soldByArea[item.areaId] = (soldByArea[item.areaId] || 0) + Number(item.qty || 0);
+            }
+          } catch {}
+        }
+        for (const g of verifiedGeneral) {
+          const realArea = venueDef.generalMap.get(g.areaId);
+          const alreadySold = soldByArea[g.areaId] || 0;
+          if (alreadySold + g.qty > realArea.capacity) {
+            const remaining = Math.max(0, realArea.capacity - alreadySold);
+            db.exec('ROLLBACK');
+            return sendJson(res, 409, {
+              error: `Cupo insuficiente en ${realArea.label}. Solo quedan ${remaining} lugares disponibles.`
+            });
+          }
+        }
+      }
+
       const orderInfo = db.prepare(`
-        INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, buyer_phone, seats_json, general_json, ticket_count, total_amount, status, payment_provider, payment_status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)
+        INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, buyer_phone, seats_json, general_json, ticket_count, total_amount, status, payment_provider, payment_status, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?)
       `).run(
         code,
         currentUser ? currentUser.id : null,
@@ -372,17 +528,18 @@ async function handleApi(req, res, urlObj) {
         buyerName,
         buyerEmail,
         buyerPhone,
-        JSON.stringify(seats),
-        JSON.stringify(general),
+        JSON.stringify(verifiedSeats),
+        JSON.stringify(verifiedGeneral),
         ticketCount,
         totalAmount,
         useEcartpay ? 'ecartpay' : 'demo',
-        useEcartpay ? 'pending' : 'paid'
+        useEcartpay ? 'pending' : 'paid',
+        expiresAt
       );
       orderId = Number(orderInfo.lastInsertRowid);
       const insSeat = db.prepare('INSERT INTO reserved_seats (event_id, seat_id, order_id) VALUES (?, ?, ?)');
-      for (const s of seats) {
-        insSeat.run(eventId, String(s.id), orderId);
+      for (const s of verifiedSeats) {
+        insSeat.run(eventId, s.id, orderId);
       }
       db.exec('COMMIT');
     } catch (err) {
@@ -408,7 +565,6 @@ async function handleApi(req, res, urlObj) {
           .run(ep.ecartpayOrderId, ep.payLink, orderId);
         payment = { provider: 'ecartpay', status: 'pending', payLink: ep.payLink, ecartpayOrderId: ep.ecartpayOrderId };
       } catch (err) {
-        // Release seats if eCartPay checkout creation fails
         db.exec('BEGIN IMMEDIATE');
         db.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'failed' WHERE id = ?").run(orderId);
         db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(orderId);
@@ -428,8 +584,8 @@ async function handleApi(req, res, urlObj) {
         eventTime: eventRow.event_time,
         buyerName,
         buyerEmail,
-        seats,
-        general,
+        seats: verifiedSeats,
+        general: verifiedGeneral,
         ticketCount,
         totalAmount,
         paymentProvider: payment.provider,
@@ -458,7 +614,7 @@ async function handleApi(req, res, urlObj) {
         const st = String(verified?.status || '').toLowerCase();
         if (['paid', 'completed', 'approved', 'succeeded'].includes(st)) {
           paymentStatus = 'paid';
-          db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed' WHERE id = ?").run(row.id);
+          db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed', expires_at = '' WHERE id = ?").run(row.id);
         } else if (['cancelled', 'canceled', 'failed', 'expired'].includes(st)) {
           paymentStatus = 'failed';
           db.exec('BEGIN IMMEDIATE');
@@ -471,6 +627,12 @@ async function handleApi(req, res, urlObj) {
       }
     }
 
+    const isOwnerOrAdmin = currentUser && (
+      currentUser.role === 'admin' ||
+      currentUser.id === row.user_id ||
+      String(currentUser.email).toLowerCase() === String(row.buyer_email).toLowerCase()
+    );
+
     return sendJson(res, 200, {
       order: {
         id: row.id,
@@ -482,7 +644,7 @@ async function handleApi(req, res, urlObj) {
         eventDate: row.event_date,
         eventTime: row.event_time,
         buyerName: row.buyer_name,
-        buyerEmail: row.buyer_email,
+        buyerEmail: isOwnerOrAdmin ? row.buyer_email : maskEmail(row.buyer_email),
         seats: JSON.parse(row.seats_json || '[]'),
         general: JSON.parse(row.general_json || '[]'),
         ticketCount: row.ticket_count,
@@ -548,6 +710,9 @@ async function handleApi(req, res, urlObj) {
 
     if (pathname === '/api/admin/payments/ecartpay' && method === 'PUT') {
       const b = await readBody(req);
+      if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
+        return sendJson(res, 400, { error: 'URL de portada no permitida.' });
+      }
       const upsert = db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')");
       if (b.mode !== undefined) upsert.run('ecartpay_mode', b.mode === 'production' ? 'production' : 'sandbox');
       if (b.publicKey !== undefined) upsert.run('ecartpay_public_key', String(b.publicKey).trim());
@@ -600,6 +765,9 @@ async function handleApi(req, res, urlObj) {
       if (buf.length > 6 * 1024 * 1024) {
         return sendJson(res, 400, { error: 'La imagen supera el límite de 6 MB.' });
       }
+      if (!hasValidImageMagicBytes(buf, ext)) {
+        return sendJson(res, 400, { error: 'El archivo no corresponde a una imagen válida (JPG, PNG o WebP).' });
+      }
       const uploadsDir = path.join(ROOT_DIR, 'assets', 'uploads');
       if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
       const filename = `portada-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
@@ -609,8 +777,14 @@ async function handleApi(req, res, urlObj) {
 
     if (pathname === '/api/admin/events' && method === 'POST') {
       const b = await readBody(req);
+      if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
+        return sendJson(res, 400, { error: 'URL de portada no permitida.' });
+      }
       if (!b.title || !b.venueKey || !b.eventDate || !b.eventTime) {
         return sendJson(res, 400, { error: 'Título, teatro, fecha y hora son obligatorios.' });
+      }
+      if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
+        return sendJson(res, 400, { error: 'URL de portada no permitida.' });
       }
       const info = db.prepare(`
         INSERT INTO events (title, subtitle, category, venue_key, venue_name, city, event_date, event_time, description, promo_label, poster_style, poster_url, status, featured, prices_json)
@@ -643,6 +817,9 @@ async function handleApi(req, res, urlObj) {
       if (!existing) return sendJson(res, 404, { error: 'Evento no encontrado' });
 
       const b = await readBody(req);
+      if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
+        return sendJson(res, 400, { error: 'URL de portada no permitida.' });
+      }
       db.prepare(`
         UPDATE events
         SET title = ?, subtitle = ?, category = ?, venue_key = ?, venue_name = ?, city = ?,
@@ -721,6 +898,9 @@ async function handleApi(req, res, urlObj) {
 
     if (pathname === '/api/admin/users' && method === 'POST') {
       const b = await readBody(req);
+      if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
+        return sendJson(res, 400, { error: 'URL de portada no permitida.' });
+      }
       const name = String(b.name || '').trim();
       const email = String(b.email || '').trim().toLowerCase();
       const phone = String(b.phone || '').trim();
@@ -743,6 +923,9 @@ async function handleApi(req, res, urlObj) {
     if (roleMatch && method === 'PUT') {
       const targetId = Number(roleMatch[1]);
       const b = await readBody(req);
+      if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
+        return sendJson(res, 400, { error: 'URL de portada no permitida.' });
+      }
       const role = b.role === 'admin' ? 'admin' : 'customer';
       if (targetId === currentUser.id && role !== 'admin') {
         return sendJson(res, 400, { error: 'No puedes quitarte el rol de administrador a ti mismo.' });

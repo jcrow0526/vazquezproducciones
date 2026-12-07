@@ -4,7 +4,8 @@
   "description": "Cartelera, mapas interactivos SVG de 19 teatros y panel de administración — Vazsquez Producciones",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test:security": "node tests/security.test.js"
   },
   "engines": {
     "node": ">=24.0.0"
