@@ -24,6 +24,7 @@
           <button type="button" class="theme-btn" data-theme-set="dark">Oscuro</button>
           <button type="button" class="theme-btn is-active" data-theme-set="mono">Blanco y Negro</button>
         </div>
+        <a href="checador.html" class="btn btn-primary btn-sm">Checador QR</a>
         <a href="index.html" class="btn btn-ghost btn-sm">Ver Cartelera</a>
         <button type="button" id="adminLogoutBtn" class="btn btn-outline btn-sm" style="display:none">Cerrar Sesión</button>
       </div>
@@ -359,6 +360,7 @@
         <div class="field">
           <label for="uRole">Rol</label>
           <select id="uRole" class="select">
+            <option value="checker">Checador (Solo verificar boletos QR)</option>
             <option value="admin">Administrador (Acceso completo)</option>
             <option value="customer">Cliente</option>
           </select>

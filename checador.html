@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="mono">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Checador QR — Vazsquez Producciones</title>
+  <link rel="stylesheet" href="css/portal.css">
+  <style>
+    .scanner-shell { max-width: 720px; margin: 0 auto; padding: 18px 14px 60px; }
+    .camera-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      max-height: 360px;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #09090b;
+      border: 2px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      margin-bottom: 14px;
+    }
+    .camera-box video { width: 100%; height: 100%; object-fit: cover; display: none; }
+    .camera-box video.is-live { display: block; }
+    .scan-frame {
+      position: absolute;
+      width: 210px;
+      height: 210px;
+      border: 3px solid rgba(255, 255, 255, 0.85);
+      border-radius: 16px;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      display: none;
+    }
+    .scan-frame.is-live { display: block; }
+    .result-banner {
+      padding: 20px;
+      border-radius: 16px;
+      margin-bottom: 16px;
+      display: none;
+      border: 2px solid transparent;
+    }
+    .result-banner.is-ok {
+      display: block;
+      background: rgba(22, 163, 74, 0.14);
+      border-color: #16a34a;
+      color: var(--text);
+    }
+    .result-banner.is-warn {
+      display: block;
+      background: rgba(234, 88, 12, 0.15);
+      border-color: #ea580c;
+      color: var(--text);
+    }
+    .result-banner.is-err {
+      display: block;
+      background: rgba(220, 38, 38, 0.15);
+      border-color: #dc2626;
+      color: var(--text);
+    }
+    .result-headline {
+      font-family: var(--font-serif);
+      font-size: 30px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .result-banner.is-ok .result-headline { color: #16a34a; }
+    .result-banner.is-warn .result-headline { color: #ea580c; }
+    .result-banner.is-err .result-headline { color: #dc2626; }
+    .recent-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .recent-item:last-child { border-bottom: none; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-inner">
+      <a href="index.html" class="nav-brand">
+        <div class="nav-logo-box">
+          <img src="assets/logo-vp.png" alt="Vazsquez Producciones">
+        </div>
+        <div>
+          <div class="nav-brand-title">Checador de Acceso QR</div>
+          <div class="nav-brand-sub">Vazsquez Producciones</div>
+        </div>
+      </a>
+      <div class="nav-actions">
+        <div class="theme-toggle" role="group" aria-label="Tema">
+          <button type="button" class="theme-btn" data-theme-set="dark">Oscuro</button>
+          <button type="button" class="theme-btn is-active" data-theme-set="mono">Blanco y Negro</button>
+        </div>
+        <a href="admin.html" id="backAdminBtn" class="btn btn-outline btn-sm" style="display:none">Panel Admin</a>
+        <button type="button" id="chkLogoutBtn" class="btn btn-ghost btn-sm" style="display:none">Salir</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Checker Login Gate -->
+  <section id="checkerLoginGate" class="container" style="max-width:440px;padding-top:48px;display:none">
+    <div style="padding:26px;border-radius:16px;background:var(--surface);border:1px solid var(--border-strong)">
+      <div style="text-align:center;margin-bottom:16px">
+        <img src="assets/logo-vp.png" alt="VP" class="hero-monogram" style="width:70px;height:70px;margin-bottom:8px">
+        <h1 style="font-family:var(--font-serif);font-size:28px">Acceso de Checador</h1>
+        <p style="font-size:12px;color:var(--text-muted);margin-top:4px">Inicia sesión con tu cuenta de Checador o Administrador</p>
+      </div>
+      <div id="chkLoginErr" class="alert-err" style="margin-bottom:12px"></div>
+      <form id="chkLoginForm" class="form-grid">
+        <div class="field">
+          <label for="chkEmail">Correo</label>
+          <input id="chkEmail" class="input" type="email" required value="checador@vazsquezproducciones.com">
+        </div>
+        <div class="field">
+          <label for="chkPass">Contraseña</label>
+          <input id="chkPass" class="input" type="password" required placeholder="••••••••">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%">Entrar al Checador</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Checker App -->
+  <main id="checkerApp" class="scanner-shell" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+      <div>
+        <div id="chkUserLabel" style="font-size:11px;text-transform:uppercase;letter-spacing:0.12em;color:var(--text-muted)"></div>
+        <h1 style="font-family:var(--font-serif);font-size:30px">Verificación de Boletos</h1>
+      </div>
+      <span id="chkCounterBadge" class="badge" style="background:var(--text);color:var(--bg);font-size:11px;padding:6px 12px">0 / 0 ingresados</span>
+    </div>
+
+    <div class="field" style="margin-bottom:14px">
+      <label for="eventFilter">Filtrar puerta por evento (recomendado)</label>
+      <select id="eventFilter" class="select">
+        <option value="">Cualquier evento</option>
+      </select>
+    </div>
+
+    <!-- Live Result Banner -->
+    <div id="resultBanner" class="result-banner" role="status" aria-live="polite">
+      <div id="resultHeadline" class="result-headline"></div>
+      <div id="resultDetails" style="font-size:13px;line-height:1.55"></div>
+    </div>
+
+    <!-- Camera Box -->
+    <div class="camera-box">
+      <video id="qrVideo" playsinline muted></video>
+      <div id="scanFrame" class="scan-frame"></div>
+      <div id="cameraPlaceholder" style="text-align:center;padding:20px;color:#a1a1aa;font-size:13px">
+        Presiona <strong>Activar Cámara</strong> para escanear códigos QR en puerta
+      </div>
+      <canvas id="qrCanvas" style="display:none"></canvas>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
+      <button type="button" id="startCamBtn" class="btn btn-primary" style="flex:1">Activar Cámara QR</button>
+      <button type="button" id="stopCamBtn" class="btn btn-ghost" style="display:none;flex:1">Detener Cámara</button>
+    </div>
+
+    <!-- Manual / USB Scanner Input -->
+    <form id="manualForm" style="display:flex;gap:8px;margin-bottom:22px">
+      <input id="manualCode" class="input" type="text" placeholder="Escáner USB o código manual (VP1.TKT-... o TKT-...)" autocomplete="off">
+      <button type="submit" class="btn btn-outline">Verificar</button>
+    </form>
+
+    <!-- Recent Check-ins -->
+    <div style="border-radius:14px;background:var(--surface);border:1px solid var(--border);overflow:hidden">
+      <div style="padding:12px 14px;border-bottom:1px solid var(--border);font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted)">
+        Últimos accesos registrados
+      </div>
+      <div id="recentList"></div>
+    </div>
+  </main>
+
+  <script src="js/vendor/jsQR.min.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/checador.js"></script>
+</body>
+</html>

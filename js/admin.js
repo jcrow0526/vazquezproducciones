@@ -191,6 +191,7 @@
 
   function renderUsersTable(users) {
     const tbody = document.getElementById('usersTbody');
+    const roleNames = { admin: 'Admin', checker: 'Checador', customer: 'Cliente' };
     tbody.innerHTML = users.map(u => {
       const isMe = currentUser && u.id === currentUser.id;
       return `
@@ -198,12 +199,16 @@
           <td><strong>${escHtml(u.name)}</strong>${isMe ? ' (Tú)' : ''}</td>
           <td>${escHtml(u.email)}</td>
           <td>${escHtml(u.phone || '—')}</td>
-          <td><span class="badge" style="background:${u.role === 'admin' ? 'var(--text)' : 'var(--surface-2)'};color:${u.role === 'admin' ? 'var(--bg)' : 'var(--text)'}">${u.role === 'admin' ? 'Admin' : 'Cliente'}</span></td>
+          <td><span class="badge" style="background:${u.role !== 'customer' ? 'var(--text)' : 'var(--surface-2)'};color:${u.role !== 'customer' ? 'var(--bg)' : 'var(--text)'}">${roleNames[u.role] || u.role}</span></td>
           <td style="font-size:11px;color:var(--text-muted)">${escHtml((u.created_at || '').slice(0, 10))}</td>
           <td>
             ${isMe
               ? '<span style="font-size:11px;color:var(--text-muted)">Cuenta actual</span>'
-              : `<button type="button" class="btn btn-outline btn-sm" data-toggle-role="${u.id}" data-next-role="${u.role === 'admin' ? 'customer' : 'admin'}">${u.role === 'admin' ? 'Quitar Admin' : 'Hacer Admin'}</button>`}
+              : `<select class="select" style="padding:5px 8px;font-size:11.5px;width:auto" data-role-select="${u.id}">
+                  <option value="customer"${u.role === 'customer' ? ' selected' : ''}>Cliente</option>
+                  <option value="checker"${u.role === 'checker' ? ' selected' : ''}>Checador</option>
+                  <option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option>
+                 </select>`}
           </td>
         </tr>
       `;
@@ -263,12 +268,12 @@
     }
   });
 
-  document.getElementById('usersTbody').addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-toggle-role]');
-    if (btn) {
-      await api(`/api/admin/users/${btn.dataset.toggleRole}/role`, {
+  document.getElementById('usersTbody').addEventListener('change', async (e) => {
+    const sel = e.target.closest('[data-role-select]');
+    if (sel) {
+      await api(`/api/admin/users/${sel.dataset.roleSelect}/role`, {
         method: 'PUT',
-        body: { role: btn.dataset.nextRole }
+        body: { role: sel.value }
       });
       loadDashboard();
     }

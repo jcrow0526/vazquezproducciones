@@ -1,5 +1,5 @@
 (function () {
-  const { api, formatMXN, formatDateES, initTheme, escHtml } = window.VP;
+  const { api, formatMXN, formatDateES, initTheme, escHtml, renderQrSvg } = window.VP;
   initTheme();
 
   let allEvents = [];
@@ -15,6 +15,7 @@
   const navLogoutBtn = document.getElementById('navLogoutBtn');
   const navTicketsBtn = document.getElementById('navTicketsBtn');
   const navAdminBtn = document.getElementById('navAdminBtn');
+  const navCheckerBtn = document.getElementById('navCheckerBtn');
 
   const authModal = document.getElementById('authModal');
   const ticketsModal = document.getElementById('ticketsModal');
@@ -29,11 +30,13 @@
       navTicketsBtn.style.display = '';
       navTicketsBtn.textContent = `Mis Boletos (${currentUser.name.split(' ')[0]})`;
       navAdminBtn.style.display = currentUser.role === 'admin' ? '' : 'none';
+      navCheckerBtn.style.display = ['admin', 'checker'].includes(currentUser.role) ? '' : 'none';
     } else {
       navAuthBtn.style.display = '';
       navLogoutBtn.style.display = 'none';
       navTicketsBtn.style.display = 'none';
       navAdminBtn.style.display = 'none';
+      navCheckerBtn.style.display = 'none';
     }
   }
 
@@ -128,6 +131,16 @@
           ...o.seats.map(s => `Fila ${s.row} · Asiento ${s.number}`),
           ...o.general.map(g => `${g.label} (×${g.qty})`)
         ].join(' | ');
+        const qrHtml = (o.tickets || []).map(t => `
+          <div style="display:flex;align-items:center;gap:12px;padding:10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);margin-top:8px">
+            <div style="flex-shrink:0">${renderQrSvg(t.qrToken, 88)}</div>
+            <div style="font-size:11.5px">
+              <div style="font-weight:700;font-size:13px">${escHtml(t.seatLabel)}</div>
+              <div style="color:var(--text-muted)">Zona ${escHtml(String(t.zone || '').toUpperCase())} · ${t.status === 'checked_in' ? 'Usado' : (t.status === 'cancelled' ? 'Cancelado' : 'Válido')}</div>
+              <div style="font-family:monospace;font-size:11px;margin-top:3px">${escHtml(t.ticketCode)}</div>
+            </div>
+          </div>
+        `).join('');
         return `
           <div class="ticket-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
@@ -139,7 +152,8 @@
               ${escHtml(formatDateES(o.eventDate))} · ${escHtml(o.eventTime)} hrs — ${escHtml(o.venueName)} (${escHtml(o.city)})
             </div>
             <div style="font-size:12px;margin-bottom:8px"><strong>Lugares (${o.ticketCount}):</strong> ${escHtml(seatStr)}</div>
-            <div style="font-size:14px;font-weight:700">Total: ${formatMXN(o.totalAmount)}</div>
+            <div style="font-size:14px;font-weight:700;margin-bottom:6px">Total: ${formatMXN(o.totalAmount)}</div>
+            ${qrHtml}
           </div>
         `;
       }).join('');

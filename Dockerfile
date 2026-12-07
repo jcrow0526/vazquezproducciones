@@ -8,7 +8,7 @@ COPY db ./db
 COPY services ./services
 COPY css ./css
 COPY js ./js
-COPY index.html evento.html admin.html mapas.html ./
+COPY index.html evento.html admin.html checador.html mapas.html ./
 COPY assets/logo-vp.png assets/icon.svg ./assets/
 COPY assets/posters ./assets/posters
 

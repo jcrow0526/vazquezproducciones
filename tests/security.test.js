@@ -250,6 +250,76 @@ async function runTests() {
   assert.equal(hit429, true, 'Expected 429 Too Many Requests on brute-force login');
   pass('12. Rate limiting activo contra fuerza bruta en login (429)');
 
+  // 13. Checker Login & Strict RBAC Isolation (cannot touch /api/admin/*!)
+  const chkLogin = await req('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'checador@vazsquezproducciones.com', password: 'ChecadorVP2026!' }
+  }, '', '10.10.0.1');
+  assert.equal(chkLogin.status, 200);
+  assert.equal(chkLogin.data.user.role, 'checker');
+
+  for (const adminPath of ['/api/admin/stats', '/api/admin/orders', '/api/admin/users', '/api/admin/payments/ecartpay']) {
+    const forb = await req(adminPath, {}, chkLogin.cookie, '10.10.0.1');
+    assert.equal(forb.status, 403, `Checker must get 403 on ${adminPath}, got ${forb.status}`);
+  }
+  pass('13. Aislamiento RBAC del rol Checador (403 en todas las rutas de administración)');
+
+  // 14. Customer & Unauthenticated blocked from /api/checker/*
+  const custLogin = await req('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'cliente@ejemplo.com', password: 'Cliente2026!' }
+  }, '', '10.10.0.2');
+  assert.equal(custLogin.status, 200);
+  assert.equal((await req('/api/checker/events', {}, '', '10.10.0.2')).status, 403);
+  assert.equal((await req('/api/checker/events', {}, custLogin.cookie, '10.10.0.2')).status, 403);
+  assert.equal((await req('/api/checker/checkin', { method: 'POST', body: { code: 'VP1.TKT-123.ABC' } }, custLogin.cookie, '10.10.0.2')).status, 403);
+  pass('14. Clientes y anónimos bloqueados del Checador QR (403)');
+
+  // 15. QR Forgery / Tampering Attack
+  const validTicket = buyReleased.data.order.tickets[0];
+  assert.ok(validTicket && validTicket.qrToken.startsWith('VP1.'), 'Order must emit signed VP1 QR token');
+  const forgedQr = validTicket.qrToken.slice(0, -4) + 'DEAD';
+  const forgedRes = await req('/api/checker/checkin', {
+    method: 'POST',
+    body: { code: forgedQr }
+  }, chkLogin.cookie, '10.10.0.1');
+  assert.equal(forgedRes.status, 400);
+  assert.equal(forgedRes.data.reason, 'FORGED_QR');
+  pass('15. Anti-falsificación de QR (firma HMAC-SHA256 alterada rechazada)');
+
+  // 16. Wrong Event Door Filter
+  const otherEvent = hRes.data.events.find(e => e.id !== clavijero.id);
+  const wrongEvRes = await req('/api/checker/checkin', {
+    method: 'POST',
+    body: { code: validTicket.qrToken, eventId: otherEvent.id }
+  }, chkLogin.cookie, '10.10.0.1');
+  assert.equal(wrongEvRes.status, 400);
+  assert.equal(wrongEvRes.data.reason, 'WRONG_EVENT');
+  pass('16. Rechazo de boleto válido en puerta de evento equivocado (WRONG_EVENT)');
+
+  // 17. Concurrent Double-Entry (10 simultaneous scans of same QR screenshot!)
+  const scanRace = await Promise.all(Array.from({ length: 10 }, () =>
+    req('/api/checker/checkin', {
+      method: 'POST',
+      body: { code: validTicket.qrToken, eventId: clavijero.id }
+    }, chkLogin.cookie, '10.10.0.1')
+  ));
+  assert.equal(scanRace.filter(r => r.status === 200 && r.data.checkedIn).length, 1, 'Strictly 1 scan may enter');
+  assert.equal(scanRace.filter(r => r.status === 409 && r.data.reason === 'ALREADY_USED').length, 9, 'Other 9 must be rejected as ALREADY_USED');
+  pass('17. Anti-reingreso concurrente: 10 escaneos simultáneos del mismo QR -> 1 entra, 9 rechazados (409)');
+
+  // 18. Cancelled Order Ticket Rejected at Door
+  const cancelTarget = winners[0].data.order;
+  const cancelTicket = cancelTarget.tickets[0];
+  await req(`/api/admin/orders/${cancelTarget.id}/cancel`, { method: 'POST' }, admLogin.cookie, '10.6.0.2');
+  const cancelScan = await req('/api/checker/checkin', {
+    method: 'POST',
+    body: { code: cancelTicket.qrToken }
+  }, chkLogin.cookie, '10.10.0.1');
+  assert.equal(cancelScan.status, 400);
+  assert.equal(cancelScan.data.reason, 'CANCELLED');
+  pass('18. Rechazo en puerta de boletos pertenecientes a órdenes canceladas (CANCELLED)');
+
   cleanupTestData();
   console.log(`\nALL ${results.length} SECURITY & ANTI-OVERSELLING TESTS PASSED!`);
 }

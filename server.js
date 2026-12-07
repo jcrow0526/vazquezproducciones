@@ -10,7 +10,10 @@ const {
   createSession,
   getSessionUser,
   deleteSession,
-  releaseExpiredPendingOrders
+  releaseExpiredPendingOrders,
+  verifyQrToken,
+  createTicketsForOrder,
+  getTicketsByOrderId
 } = require('./db/database');
 const ecartpay = require('./services/ecartpay');
 const { getVenue } = require('./services/venue-registry');
@@ -369,6 +372,7 @@ async function handleApi(req, res, urlObj) {
     } else if (['cancelled', 'canceled', 'failed', 'expired', 'refunded'].includes(remoteStatus)) {
       db.exec('BEGIN IMMEDIATE');
       db.prepare("UPDATE orders SET payment_status = 'failed', status = 'cancelled' WHERE id = ?").run(orderRow.id);
+      db.prepare("UPDATE tickets SET status = 'cancelled' WHERE order_id = ?").run(orderRow.id);
       db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(orderRow.id);
       db.exec('COMMIT');
     }
@@ -541,6 +545,7 @@ async function handleApi(req, res, urlObj) {
       for (const s of verifiedSeats) {
         insSeat.run(eventId, s.id, orderId);
       }
+      var createdTickets = createTicketsForOrder(orderId, eventId, verifiedSeats, verifiedGeneral);
       db.exec('COMMIT');
     } catch (err) {
       try { db.exec('ROLLBACK'); } catch {}
@@ -567,6 +572,7 @@ async function handleApi(req, res, urlObj) {
       } catch (err) {
         db.exec('BEGIN IMMEDIATE');
         db.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'failed' WHERE id = ?").run(orderId);
+        db.prepare("UPDATE tickets SET status = 'cancelled' WHERE order_id = ?").run(orderId);
         db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(orderId);
         db.exec('COMMIT');
         return sendJson(res, 502, { error: `No se pudo iniciar el pago en eCartPay: ${err.message}` });
@@ -586,6 +592,7 @@ async function handleApi(req, res, urlObj) {
         buyerEmail,
         seats: verifiedSeats,
         general: verifiedGeneral,
+        tickets: createdTickets,
         ticketCount,
         totalAmount,
         paymentProvider: payment.provider,
@@ -647,6 +654,7 @@ async function handleApi(req, res, urlObj) {
         buyerEmail: isOwnerOrAdmin ? row.buyer_email : maskEmail(row.buyer_email),
         seats: JSON.parse(row.seats_json || '[]'),
         general: JSON.parse(row.general_json || '[]'),
+        tickets: getTicketsByOrderId(row.id),
         ticketCount: row.ticket_count,
         totalAmount: row.total_amount,
         status: row.status,
@@ -678,12 +686,178 @@ async function handleApi(req, res, urlObj) {
       eventTime: r.event_time,
       seats: JSON.parse(r.seats_json || '[]'),
       general: JSON.parse(r.general_json || '[]'),
+      tickets: getTicketsByOrderId(r.id),
       ticketCount: r.ticket_count,
       totalAmount: r.total_amount,
       status: r.status,
       createdAt: r.created_at
     }));
     return sendJson(res, 200, { orders });
+  }
+
+  // === CHECKER ROUTES (CHECKER & ADMIN ONLY) ===
+  if (pathname.startsWith('/api/checker/')) {
+    if (!currentUser || !['checker', 'admin'].includes(currentUser.role)) {
+      return sendJson(res, 403, { error: 'Acceso restringido a personal de acceso (Checador o Administrador).' });
+    }
+
+    if (pathname === '/api/checker/events' && method === 'GET') {
+      releaseExpiredPendingOrders();
+      const rows = db.prepare(`
+        SELECT e.id, e.title, e.venue_name, e.city, e.event_date, e.event_time, e.status,
+          COALESCE((SELECT COUNT(*) FROM tickets t WHERE t.event_id = e.id AND t.status IN ('valid','checked_in')), 0) AS total_tickets,
+          COALESCE((SELECT COUNT(*) FROM tickets t WHERE t.event_id = e.id AND t.status = 'checked_in'), 0) AS checked_in_tickets
+        FROM events e
+        ORDER BY e.event_date ASC, e.event_time ASC
+      `).all();
+      return sendJson(res, 200, { events: rows });
+    }
+
+    if (pathname === '/api/checker/recent' && method === 'GET') {
+      const eventId = Number(urlObj.searchParams.get('eventId') || 0);
+      const rows = db.prepare(`
+        SELECT t.ticket_code, t.seat_label, t.zone, t.checked_in_at,
+               o.code AS order_code, o.buyer_name,
+               e.title AS event_title,
+               u.name AS checker_name
+        FROM tickets t
+        JOIN orders o ON o.id = t.order_id
+        JOIN events e ON e.id = t.event_id
+        LEFT JOIN users u ON u.id = t.checked_in_by
+        WHERE t.status = 'checked_in' ${eventId ? 'AND t.event_id = ?' : ''}
+        ORDER BY t.checked_in_at DESC
+        LIMIT 30
+      `).all(...(eventId ? [eventId] : []));
+      return sendJson(res, 200, { recent: rows });
+    }
+
+    if ((pathname === '/api/checker/verify' || pathname === '/api/checker/checkin') && method === 'POST') {
+      if (!checkRateLimit(`checker:${currentUser.id}`, 180, 60 * 1000)) {
+        return sendJson(res, 429, { error: 'Demasiados escaneos por minuto.' });
+      }
+      releaseExpiredPendingOrders();
+      const b = await readBody(req);
+      const rawCode = String(b.code || b.qrToken || '').trim();
+      const expectedEventId = Number(b.eventId || 0);
+      const doCheckin = pathname === '/api/checker/checkin';
+
+      if (!rawCode) {
+        return sendJson(res, 400, { valid: false, reason: 'EMPTY', error: 'Ingresa o escanea un código QR.' });
+      }
+
+      let ticketCode = '';
+      if (rawCode.startsWith('VP1.')) {
+        const verified = verifyQrToken(rawCode);
+        if (!verified.validFormat) {
+          return sendJson(res, 400, {
+            valid: false,
+            reason: 'FORGED_QR',
+            error: 'Código QR inválido o alterado (firma criptográfica incorrecta).'
+          });
+        }
+        ticketCode = verified.ticketCode;
+      } else if (/^TKT-[A-F0-9]{10}$/i.test(rawCode)) {
+        ticketCode = rawCode.toUpperCase();
+      } else {
+        return sendJson(res, 400, {
+          valid: false,
+          reason: 'INVALID_FORMAT',
+          error: 'Formato de boleto no reconocido.'
+        });
+      }
+
+      const fetchTicket = () => db.prepare(`
+        SELECT t.*, o.code AS order_code, o.buyer_name, o.status AS order_status, o.payment_status,
+               e.title AS event_title, e.venue_name, e.event_date, e.event_time,
+               u.name AS checked_in_by_name
+        FROM tickets t
+        JOIN orders o ON o.id = t.order_id
+        JOIN events e ON e.id = t.event_id
+        LEFT JOIN users u ON u.id = t.checked_in_by
+        WHERE t.ticket_code = ?
+      `).get(ticketCode);
+
+      if (!doCheckin) {
+        const t = fetchTicket();
+        if (!t) return sendJson(res, 404, { valid: false, reason: 'NOT_FOUND', error: 'Boleto no encontrado en el sistema.' });
+        if (expectedEventId && t.event_id !== expectedEventId) {
+          return sendJson(res, 400, { valid: false, reason: 'WRONG_EVENT', error: `Este boleto pertenece a otro evento: ${t.event_title}`, ticket: t });
+        }
+        if (t.order_status !== 'confirmed' || t.status === 'cancelled') {
+          return sendJson(res, 400, { valid: false, reason: 'CANCELLED', error: 'Boleto CANCELADO.', ticket: t });
+        }
+        if (t.payment_status !== 'paid') {
+          return sendJson(res, 400, { valid: false, reason: 'UNPAID', error: 'El pago de este boleto aún no está confirmado.', ticket: t });
+        }
+        if (t.status === 'checked_in') {
+          return sendJson(res, 409, {
+            valid: false,
+            reason: 'ALREADY_USED',
+            error: `BOLETO YA USADO (${t.checked_in_at}${t.checked_in_by_name ? ' por ' + t.checked_in_by_name : ''}).`,
+            ticket: t
+          });
+        }
+        return sendJson(res, 200, { valid: true, reason: 'VALID', ticket: t });
+      }
+
+      // Atomic check-in inside BEGIN IMMEDIATE (prevents concurrent screenshot double-entry!)
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        const t = fetchTicket();
+        if (!t) {
+          db.exec('ROLLBACK');
+          return sendJson(res, 404, { valid: false, reason: 'NOT_FOUND', error: 'Boleto no encontrado en el sistema.' });
+        }
+        if (expectedEventId && t.event_id !== expectedEventId) {
+          db.exec('ROLLBACK');
+          return sendJson(res, 400, { valid: false, reason: 'WRONG_EVENT', error: `Boleto de otro evento: ${t.event_title}`, ticket: t });
+        }
+        if (t.order_status !== 'confirmed' || t.status === 'cancelled') {
+          db.exec('ROLLBACK');
+          return sendJson(res, 400, { valid: false, reason: 'CANCELLED', error: 'Boleto CANCELADO. Acceso denegado.', ticket: t });
+        }
+        if (t.payment_status !== 'paid') {
+          db.exec('ROLLBACK');
+          return sendJson(res, 400, { valid: false, reason: 'UNPAID', error: 'Pago pendiente o no confirmado. Acceso denegado.', ticket: t });
+        }
+        if (t.status === 'checked_in') {
+          db.exec('ROLLBACK');
+          return sendJson(res, 409, {
+            valid: false,
+            reason: 'ALREADY_USED',
+            error: `BOLETO YA USADO el ${t.checked_in_at}${t.checked_in_by_name ? ' (' + t.checked_in_by_name + ')' : ''}.`,
+            ticket: t
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const upd = db.prepare(`
+          UPDATE tickets
+          SET status = 'checked_in', checked_in_at = ?, checked_in_by = ?
+          WHERE id = ? AND status = 'valid'
+        `).run(nowIso, currentUser.id, t.id);
+
+        if (upd.changes !== 1) {
+          db.exec('ROLLBACK');
+          return sendJson(res, 409, { valid: false, reason: 'ALREADY_USED', error: 'BOLETO YA USADO.' });
+        }
+        db.exec('COMMIT');
+
+        const updated = fetchTicket();
+        return sendJson(res, 200, {
+          valid: true,
+          checkedIn: true,
+          reason: 'ADMITTED',
+          message: 'ACCESO PERMITIDO',
+          ticket: updated
+        });
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+    }
+
+    return sendJson(res, 404, { error: 'Ruta de checador no encontrada' });
   }
 
   // === ADMIN ROUTES (STRICT ROLE CHECK) ===
@@ -886,6 +1060,7 @@ async function handleApi(req, res, urlObj) {
       const orderId = Number(cancelOrderMatch[1]);
       db.exec('BEGIN IMMEDIATE');
       db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(orderId);
+      db.prepare("UPDATE tickets SET status = 'cancelled' WHERE order_id = ?").run(orderId);
       db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(orderId);
       db.exec('COMMIT');
       return sendJson(res, 200, { ok: true });
@@ -905,7 +1080,7 @@ async function handleApi(req, res, urlObj) {
       const email = String(b.email || '').trim().toLowerCase();
       const phone = String(b.phone || '').trim();
       const password = String(b.password || '');
-      const role = b.role === 'admin' ? 'admin' : 'customer';
+      const role = ['admin', 'checker', 'customer'].includes(b.role) ? b.role : 'customer';
 
       if (!name || !email || password.length < 6) {
         return sendJson(res, 400, { error: 'Nombre, correo y contraseña (mín. 6 caracteres) requeridos.' });
@@ -926,7 +1101,7 @@ async function handleApi(req, res, urlObj) {
       if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
         return sendJson(res, 400, { error: 'URL de portada no permitida.' });
       }
-      const role = b.role === 'admin' ? 'admin' : 'customer';
+      const role = ['admin', 'checker', 'customer'].includes(b.role) ? b.role : 'customer';
       if (targetId === currentUser.id && role !== 'admin') {
         return sendJson(res, 400, { error: 'No puedes quitarte el rol de administrador a ti mismo.' });
       }

@@ -1,5 +1,5 @@
 (function () {
-  const { api, formatMXN, formatDateES, initTheme, escHtml } = window.VP;
+  const { api, formatMXN, formatDateES, initTheme, escHtml, renderQrSvg } = window.VP;
   initTheme();
 
   const params = new URLSearchParams(window.location.search);
@@ -237,6 +237,17 @@
       ? '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(245,158,11,0.18);color:#d97706;font-weight:700;margin-left:8px">Pago en verificación</span>'
       : '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(34,197,94,0.18);color:#16a34a;font-weight:700;margin-left:8px">Pagado</span>';
 
+    const qrCardsHtml = (order.tickets || []).map(t => `
+      <div style="display:flex;align-items:center;gap:12px;padding:10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);margin-top:8px">
+        <div style="flex-shrink:0">${renderQrSvg(t.qrToken, 92)}</div>
+        <div style="min-width:0;font-size:11.5px">
+          <div style="font-weight:700;font-size:13px">${escHtml(t.seatLabel)}</div>
+          <div style="color:var(--text-muted)">Zona ${escHtml(String(t.zone || '').toUpperCase())}</div>
+          <div style="font-family:monospace;font-size:11px;margin-top:4px;word-break:break-all">${escHtml(t.ticketCode)}</div>
+        </div>
+      </div>
+    `).join('');
+
     document.getElementById('digitalTicketBox').innerHTML = `
       <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
         <div class="ticket-code-pill" style="margin:0">${escHtml(order.code)}</div>
@@ -246,7 +257,8 @@
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">${escHtml(formatDateES(order.eventDate))} · ${escHtml(order.eventTime)} hrs — ${escHtml(order.venueName)}</div>
       <div style="font-size:12px;margin-bottom:6px"><strong>A nombre de:</strong> ${escHtml(order.buyerName)} (${escHtml(order.buyerEmail)})</div>
       <div style="font-size:12px;margin-bottom:8px"><strong>Lugares (${order.ticketCount}):</strong> ${escHtml(seatLines)}</div>
-      <div style="font-size:15px;font-weight:700">Total: ${formatMXN(order.totalAmount)}</div>
+      <div style="font-size:15px;font-weight:700;margin-bottom:8px">Total: ${formatMXN(order.totalAmount)}</div>
+      ${qrCardsHtml ? `<div style="margin-top:8px"><div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--text-muted)">Boletos con Código QR (presenta en puerta)</div>${qrCardsHtml}</div>` : ''}
       ${order.paymentStatus === 'pending' && order.payLink ? `<div style="margin-top:10px"><a href="${escHtml(order.payLink)}" class="btn btn-primary" style="display:block;text-align:center;text-decoration:none">Completar pago en eCartPay</a></div>` : ''}
     `;
 

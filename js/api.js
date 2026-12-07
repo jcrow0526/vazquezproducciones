@@ -70,5 +70,18 @@
       .replace(/"/g, '&quot;');
   }
 
-  global.VP = { VENUE_CATALOG, api, formatMXN, formatDateES, initTheme, escHtml };
+  function renderQrSvg(text, size = 140) {
+    if (typeof global.qrcode !== 'function' || !text) return '';
+    try {
+      const qr = global.qrcode(0, 'M');
+      qr.addData(String(text));
+      qr.make();
+      const raw = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+      return raw.replace('<svg ', `<svg style="width:${size}px;height:${size}px;display:block;background:#fff;border-radius:8px;padding:4px" `);
+    } catch {
+      return '';
+    }
+  }
+
+  global.VP = { VENUE_CATALOG, api, formatMXN, formatDateES, initTheme, escHtml, renderQrSvg };
 })(window);
