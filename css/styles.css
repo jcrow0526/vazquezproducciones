@@ -854,27 +854,30 @@ html, body {
 /* Monochrome zone swatches in legend & cart */
 [data-theme="mono"] .zone-pill[data-zone="vip"] .zone-dot,
 [data-theme="mono"] .zone-dot[data-zone="vip"] {
-  background: #27272a !important;
+  background: #3f3f46 !important;
+  border: 1px solid #18181b;
 }
 
 [data-theme="mono"] .zone-pill[data-zone="oro"] .zone-dot,
 [data-theme="mono"] .zone-dot[data-zone="oro"],
 [data-theme="mono"] .zone-pill[data-zone="platea"] .zone-dot,
 [data-theme="mono"] .zone-dot[data-zone="platea"] {
-  background: #71717a !important;
+  background: #a1a1aa !important;
+  border: 1px solid #52525b;
 }
 
 [data-theme="mono"] .zone-pill[data-zone="palco"] .zone-dot,
 [data-theme="mono"] .zone-dot[data-zone="palco"] {
-  background: #a1a1aa !important;
+  background: #d4d4d8 !important;
+  border: 1px solid #71717a;
 }
 
 [data-theme="mono"] .zone-pill[data-zone="plata"] .zone-dot,
 [data-theme="mono"] .zone-dot[data-zone="plata"],
 [data-theme="mono"] .zone-pill[data-zone="galeria"] .zone-dot,
 [data-theme="mono"] .zone-dot[data-zone="galeria"] {
-  background: #e4e4e7 !important;
-  border: 1px solid #71717a;
+  background: #ffffff !important;
+  border: 1.5px solid #52525b;
 }
 
 [data-theme="mono"] .status-swatch {
@@ -882,7 +885,8 @@ html, body {
 }
 
 [data-theme="mono"] .status-item:first-child .status-swatch {
-  background: #000000 !important;
+  background: #16a34a !important;
+  border-color: #14532d;
 }
 
 [data-theme="mono"] .status-item:last-child .status-swatch {
@@ -958,14 +962,15 @@ html, body {
   fill: #18181b;
 }
 
-/* Monochrome Seats by Zone Tier */
+/* Monochrome Seats by Zone Tier (High-Contrast Separation) */
 [data-theme="mono"] .seat-node[data-zone="vip"] .seat-shape {
-  fill: #27272a;
+  fill: #3f3f46;
   fill-opacity: 1;
-  stroke: #09090b;
+  stroke: #18181b;
+  stroke-width: 1.5;
 }
 [data-theme="mono"] .seat-node[data-zone="vip"] .seat-arm {
-  fill: #52525b;
+  fill: #71717a;
 }
 [data-theme="mono"] .seat-node[data-zone="vip"] .seat-number {
   fill: #ffffff;
@@ -973,68 +978,88 @@ html, body {
 
 [data-theme="mono"] .seat-node[data-zone="oro"] .seat-shape,
 [data-theme="mono"] .seat-node[data-zone="platea"] .seat-shape {
-  fill: #71717a;
-  fill-opacity: 1;
-  stroke: #3f3f46;
-}
-[data-theme="mono"] .seat-node[data-zone="oro"] .seat-arm,
-[data-theme="mono"] .seat-node[data-zone="platea"] .seat-arm {
-  fill: #a1a1aa;
-}
-[data-theme="mono"] .seat-node[data-zone="oro"] .seat-number,
-[data-theme="mono"] .seat-node[data-zone="platea"] .seat-number {
-  fill: #ffffff;
-}
-
-[data-theme="mono"] .seat-node[data-zone="palco"] .seat-shape {
   fill: #a1a1aa;
   fill-opacity: 1;
   stroke: #52525b;
+  stroke-width: 1.5;
+}
+[data-theme="mono"] .seat-node[data-zone="oro"] .seat-arm,
+[data-theme="mono"] .seat-node[data-zone="platea"] .seat-arm {
+  fill: #52525b;
+}
+[data-theme="mono"] .seat-node[data-zone="oro"] .seat-number,
+[data-theme="mono"] .seat-node[data-zone="platea"] .seat-number {
+  fill: #09090b;
+  font-weight: 800;
+}
+
+[data-theme="mono"] .seat-node[data-zone="palco"] .seat-shape {
+  fill: #d4d4d8;
+  fill-opacity: 1;
+  stroke: #71717a;
+  stroke-width: 1.5;
 }
 [data-theme="mono"] .seat-node[data-zone="palco"] .seat-arm {
   fill: #71717a;
 }
 [data-theme="mono"] .seat-node[data-zone="palco"] .seat-number {
   fill: #09090b;
+  font-weight: 800;
 }
 
 [data-theme="mono"] .seat-node[data-zone="plata"] .seat-shape,
 [data-theme="mono"] .seat-node[data-zone="galeria"] .seat-shape {
-  fill: #e4e4e7;
+  fill: #ffffff;
   fill-opacity: 1;
-  stroke: #71717a;
+  stroke: #52525b;
+  stroke-width: 1.6;
 }
 [data-theme="mono"] .seat-node[data-zone="plata"] .seat-arm,
 [data-theme="mono"] .seat-node[data-zone="galeria"] .seat-arm {
-  fill: #a1a1aa;
+  fill: #71717a;
 }
 [data-theme="mono"] .seat-node[data-zone="plata"] .seat-number,
 [data-theme="mono"] .seat-node[data-zone="galeria"] .seat-number {
   fill: #09090b;
+  font-weight: 800;
 }
 
-/* Monochrome Hover & Selected */
-[data-theme="mono"] .seat-node:hover:not(.is-occupied) .seat-shape {
+/* Monochrome Hover & Ultra-High-Contrast Selected State */
+[data-theme="mono"] .seat-node:hover:not(.is-occupied):not(.is-selected) .seat-shape {
   stroke: #000000;
-  stroke-width: 2.3;
-  filter: brightness(0.88);
+  stroke-width: 2.5;
+  filter: brightness(0.9);
 }
 
 [data-theme="mono"] .seat-node.is-selected .seat-shape {
-  fill: #000000 !important;
+  fill: #16a34a !important;
   fill-opacity: 1 !important;
-  stroke: #ffffff !important;
-  stroke-width: 2 !important;
-  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.85));
+  stroke: #052e16 !important;
+  stroke-width: 2.8 !important;
+  filter: drop-shadow(0 0 5px rgba(22, 163, 74, 0.85));
 }
 
 [data-theme="mono"] .seat-node.is-selected .seat-arm {
-  fill: #ffffff !important;
+  fill: #bbf7d0 !important;
+  opacity: 1;
 }
 
 [data-theme="mono"] .seat-node.is-selected .seat-number {
   fill: #ffffff !important;
-  font-weight: 800;
+  font-weight: 900;
+}
+
+[data-theme="mono"] .seat-node.is-occupied {
+  opacity: 0.28;
+}
+
+[data-theme="mono"] .seat-node.is-occupied .seat-shape {
+  fill: #e4e4e7 !important;
+  stroke: #a1a1aa !important;
+}
+
+[data-theme="mono"] .seat-node.is-occupied .seat-number {
+  fill: #71717a !important;
 }
 
 /* General Admission in Mono */
@@ -1053,8 +1078,9 @@ html, body {
 }
 
 [data-theme="mono"] .general-area-node.is-selected .general-area-shape {
-  fill: #09090b;
-  stroke: #09090b;
+  fill: #16a34a;
+  stroke: #052e16;
+  stroke-width: 2.5;
 }
 
 [data-theme="mono"] .general-area-node.is-selected .general-area-title,
