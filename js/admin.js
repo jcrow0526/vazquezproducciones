@@ -355,11 +355,156 @@
         b.classList.toggle('btn-ghost', b !== btn);
       });
       document.getElementById('tabEvents').style.display = target === 'events' ? '' : 'none';
+      document.getElementById('tabFinances').style.display = target === 'finances' ? '' : 'none';
       document.getElementById('tabOrders').style.display = target === 'orders' ? '' : 'none';
       document.getElementById('tabUsers').style.display = target === 'users' ? '' : 'none';
       document.getElementById('tabPayments').style.display = target === 'payments' ? '' : 'none';
       if (target === 'payments') loadEcartpayConfig();
+      if (target === 'finances') loadFinances();
     });
+  });
+
+  // === FINANCES MODULE ===
+  let activeFinPeriod = 'all';
+  let finEventsCache = [];
+  const expensesModal = document.getElementById('expensesModal');
+
+  async function loadFinances() {
+    try {
+      const data = await api(`/api/admin/finances/summary?period=${activeFinPeriod}`);
+      finEventsCache = data.events || [];
+      const t = data.totals || {};
+
+      document.getElementById('finExportCsvBtn').href = `/api/admin/finances/export.csv?period=${activeFinPeriod}`;
+      document.getElementById('finKpiRev').textContent = formatMXN(t.grossRevenue || 0);
+      document.getElementById('finKpiAds').textContent = formatMXN(t.adSpend || 0);
+      document.getElementById('finKpiExp').textContent = formatMXN(t.totalExpenses || 0);
+      const netEl = document.getElementById('finKpiNet');
+      netEl.textContent = formatMXN(t.netProfit || 0);
+      netEl.style.color = (t.netProfit || 0) >= 0 ? '#16a34a' : '#ef4444';
+
+      const tbody = document.getElementById('financesTbody');
+      if (!finEventsCache.length) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px">No hay eventos en este periodo.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = finEventsCache.map(ev => {
+        const netColor = ev.netProfit >= 0 ? '#16a34a' : '#ef4444';
+        const periodBadge = ev.isPast
+          ? '<span class="badge" style="background:var(--surface-2);color:var(--text-muted)">Pasado</span>'
+          : '<span class="badge" style="background:var(--text);color:var(--bg)">Actual</span>';
+        return `
+          <tr>
+            <td>
+              <strong>${escHtml(ev.title)}</strong>
+              <div style="font-size:11px;color:var(--text-muted)">${escHtml(formatDateES(ev.eventDate))} · ${escHtml(ev.venueName)}</div>
+            </td>
+            <td>${periodBadge}</td>
+            <td><strong>${ev.ticketsSold}</strong></td>
+            <td><strong>${formatMXN(ev.grossRevenue)}</strong></td>
+            <td>${formatMXN(ev.adSpend)}</td>
+            <td>${formatMXN(ev.totalExpenses)}</td>
+            <td>
+              <strong style="color:${netColor}">${formatMXN(ev.netProfit)}</strong>
+              <div style="font-size:10.5px;color:var(--text-muted)">${ev.marginPct}% margen</div>
+            </td>
+            <td>
+              <button type="button" class="btn btn-outline btn-sm" data-open-expenses="${ev.id}">Gastos / Costos</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (_) {}
+  }
+
+  document.getElementById('finPeriodPills').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-fin-period]');
+    if (!btn) return;
+    activeFinPeriod = btn.dataset.finPeriod;
+    document.querySelectorAll('[data-fin-period]').forEach(b => {
+      b.classList.toggle('btn-primary', b === btn);
+      b.classList.toggle('btn-ghost', b !== btn);
+    });
+    loadFinances();
+  });
+
+  async function openEventExpensesModal(eventId) {
+    const ev = finEventsCache.find(x => x.id === Number(eventId));
+    if (!ev) return;
+    document.getElementById('expEventId').value = ev.id;
+    document.getElementById('expModalTitle').textContent = `Costos: ${ev.title}`;
+    document.getElementById('expModalSub').textContent = `${formatDateES(ev.eventDate)} · ${ev.venueName} (${ev.isPast ? 'Evento pasado' : 'Evento actual'})`;
+    document.getElementById('expDate').value = new Date().toISOString().slice(0, 10);
+    document.getElementById('expFormErr').style.display = 'none';
+
+    const netColor = ev.netProfit >= 0 ? '#16a34a' : '#ef4444';
+    document.getElementById('expSummaryStrip').innerHTML = `
+      <div class="kpi-card" style="padding:12px"><div class="kpi-label">Ingresos</div><div style="font-size:20px;font-weight:700;margin-top:3px">${formatMXN(ev.grossRevenue)}</div></div>
+      <div class="kpi-card" style="padding:12px"><div class="kpi-label">Gastos</div><div style="font-size:20px;font-weight:700;margin-top:3px">${formatMXN(ev.totalExpenses)}</div></div>
+      <div class="kpi-card" style="padding:12px"><div class="kpi-label">Utilidad Neta</div><div style="font-size:20px;font-weight:700;margin-top:3px;color:${netColor}">${formatMXN(ev.netProfit)}</div></div>
+    `;
+
+    const { expenses } = await api(`/api/admin/finances/events/${ev.id}/expenses`);
+    const tbody = document.getElementById('expListTbody');
+    if (!expenses.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px">Sin gastos registrados para este evento.</td></tr>';
+    } else {
+      tbody.innerHTML = expenses.map(ex => `
+        <tr>
+          <td><span class="badge" style="background:var(--surface-2);color:var(--text)">${escHtml(ex.category)}</span></td>
+          <td>
+            <strong>${escHtml(ex.concept)}</strong>
+            ${ex.notes ? `<div style="font-size:11px;color:var(--text-muted)">${escHtml(ex.notes)}</div>` : ''}
+          </td>
+          <td style="font-size:11.5px;color:var(--text-muted)">${escHtml(ex.expenseDate)}</td>
+          <td><strong>${formatMXN(ex.amount)}</strong></td>
+          <td><button type="button" class="btn btn-danger btn-sm" data-del-expense="${ex.id}">&times;</button></td>
+        </tr>
+      `).join('');
+    }
+    expensesModal.classList.add('is-open');
+  }
+
+  document.getElementById('financesTbody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-open-expenses]');
+    if (btn) openEventExpensesModal(btn.dataset.openExpenses);
+  });
+
+  document.getElementById('expForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('expFormErr');
+    errBox.style.display = 'none';
+    const eventId = Number(document.getElementById('expEventId').value);
+    try {
+      await api(`/api/admin/finances/events/${eventId}/expenses`, {
+        method: 'POST',
+        body: {
+          category: document.getElementById('expCategory').value,
+          concept: document.getElementById('expConcept').value,
+          amount: Number(document.getElementById('expAmount').value),
+          expenseDate: document.getElementById('expDate').value,
+          notes: document.getElementById('expNotes').value
+        }
+      });
+      document.getElementById('expConcept').value = '';
+      document.getElementById('expAmount').value = '';
+      document.getElementById('expNotes').value = '';
+      await loadFinances();
+      await openEventExpensesModal(eventId);
+    } catch (ex) {
+      errBox.textContent = ex.message;
+      errBox.style.display = 'block';
+    }
+  });
+
+  document.getElementById('expListTbody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-del-expense]');
+    if (!btn) return;
+    const eventId = Number(document.getElementById('expEventId').value);
+    await api(`/api/admin/finances/expenses/${btn.dataset.delExpense}`, { method: 'DELETE' });
+    await loadFinances();
+    await openEventExpensesModal(eventId);
   });
 
   async function loadEcartpayConfig() {

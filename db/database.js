@@ -107,6 +107,20 @@ db.exec(`
     value TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  CREATE TABLE IF NOT EXISTS event_expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Publicidad',
+    concept TEXT NOT NULL,
+    amount REAL NOT NULL CHECK(amount >= 0),
+    expense_date TEXT NOT NULL DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  );
 `);
 
 // Safe migrations for existing databases
@@ -443,6 +457,18 @@ function seedIfEmpty() {
   ];
   const updPoster = db.prepare("UPDATE events SET poster_url = ? WHERE title = ? AND (poster_url IS NULL OR poster_url = '')");
   demoPosters.forEach(([title, url]) => updPoster.run(url, title));
+
+  // Seed sample expenses for demo presentation if none exist yet
+  const expCount = db.prepare('SELECT COUNT(*) AS c FROM event_expenses').get().c;
+  if (expCount === 0) {
+    const firstEv = db.prepare('SELECT id, event_date FROM events ORDER BY id ASC LIMIT 1').get();
+    if (firstEv) {
+      const insExp = db.prepare('INSERT INTO event_expenses (event_id, category, concept, amount, expense_date, notes) VALUES (?, ?, ?, ?, ?, ?)');
+      insExp.run(firstEv.id, 'Publicidad', 'Campaña Meta Ads (Facebook / Instagram)', 8500, firstEv.event_date, 'Pauta segmentada Veracruz');
+      insExp.run(firstEv.id, 'Renta de Teatro', 'Renta recinto y personal de sala', 18000, firstEv.event_date, 'Anticipo + liquidación');
+      insExp.run(firstEv.id, 'Producción / Audio', 'Iluminación y consolas de audio', 6200, firstEv.event_date, 'Equipo adicional');
+    }
+  }
 }
 
 seedIfEmpty();

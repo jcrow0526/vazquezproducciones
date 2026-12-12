@@ -82,6 +82,7 @@
 
     <div class="admin-tabs">
       <button type="button" class="btn btn-primary btn-sm" data-adm-tab="events">Eventos y Precios</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="finances">Finanzas</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="orders">Ventas / Órdenes</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="users">Usuarios y Roles</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="payments">Pagos (eCartPay)</button>
@@ -103,6 +104,55 @@
             </tr>
           </thead>
           <tbody id="eventsTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab: Finances -->
+    <section id="tabFinances" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap" id="finPeriodPills">
+          <button type="button" class="btn btn-primary btn-sm" data-fin-period="all">Todos los Eventos</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-fin-period="current">Actuales / Próximos</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-fin-period="past">Pasados</button>
+        </div>
+        <a id="finExportCsvBtn" href="/api/admin/finances/export.csv?period=all" class="btn btn-outline btn-sm">Exportar CSV (Excel)</a>
+      </div>
+
+      <div class="kpi-grid" style="margin-top:0">
+        <div class="kpi-card">
+          <div class="kpi-label">Ingresos Brutos</div>
+          <div class="kpi-value" id="finKpiRev">$0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Inversión Publicidad</div>
+          <div class="kpi-value" id="finKpiAds">$0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Costos Totales</div>
+          <div class="kpi-value" id="finKpiExp">$0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Utilidad Neta</div>
+          <div class="kpi-value" id="finKpiNet">$0</div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Evento / Fecha</th>
+              <th>Periodo</th>
+              <th>Boletos</th>
+              <th>Ingresos</th>
+              <th>Publicidad</th>
+              <th>Total Costos</th>
+              <th>Utilidad Neta</th>
+              <th>Control</th>
+            </tr>
+          </thead>
+          <tbody id="financesTbody"></tbody>
         </table>
       </div>
     </section>
@@ -326,6 +376,76 @@
           <button type="submit" class="btn btn-primary">Guardar Evento</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Event Expenses Modal -->
+  <div id="expensesModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="expModalTitle">Costos del Evento</h2>
+          <p id="expModalSub" style="font-size:12px;color:var(--text-muted)"></p>
+        </div>
+        <button type="button" class="close-x" data-close-modal="expensesModal">&times;</button>
+      </div>
+
+      <div id="expSummaryStrip" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px"></div>
+
+      <div id="expFormErr" class="alert-err" style="margin-bottom:10px"></div>
+      <form id="expForm" class="form-grid" style="padding:14px;border-radius:12px;background:var(--surface);border:1px solid var(--border);margin-bottom:16px">
+        <input type="hidden" id="expEventId">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--text-muted)">Registrar nuevo costo / gasto</div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="expCategory">Categoría</label>
+            <select id="expCategory" class="select">
+              <option value="Publicidad">Publicidad (Meta / Google / Flyers)</option>
+              <option value="Renta de Teatro">Renta de Teatro</option>
+              <option value="Producción / Audio">Producción / Audio / Luces</option>
+              <option value="Talento / Elenco">Talento / Elenco</option>
+              <option value="Viáticos / Transporte">Viáticos / Transporte / Hotel</option>
+              <option value="Comisiones / Pasarela">Comisiones / Pasarela</option>
+              <option value="Impuestos / Permisos">Impuestos / Permisos</option>
+              <option value="Otros">Otros</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="expAmount">Monto (MXN)</label>
+            <input id="expAmount" class="input" type="number" min="1" step="0.01" required placeholder="Ej. 4500">
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="expConcept">Concepto</label>
+            <input id="expConcept" class="input" type="text" required placeholder="Ej. Pauta Instagram Reels">
+          </div>
+          <div class="field">
+            <label for="expDate">Fecha del gasto</label>
+            <input id="expDate" class="input" type="date">
+          </div>
+        </div>
+        <div class="field">
+          <label for="expNotes">Notas / Referencia (opcional)</label>
+          <input id="expNotes" class="input" type="text" placeholder="Ej. Factura #104, proveedor...">
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm" style="justify-self:start">+ Agregar Gasto</button>
+      </form>
+
+      <div class="table-wrap">
+        <table class="data-table" style="min-width:520px">
+          <thead>
+            <tr>
+              <th>Categoría</th>
+              <th>Concepto</th>
+              <th>Fecha</th>
+              <th>Monto</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="expListTbody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 

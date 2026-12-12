@@ -331,6 +331,25 @@ async function runTests() {
   assert.equal(admMapas.status, 200, 'Admin must be able to access /mapas.html');
   pass('19. Catálogo de 19 recintos (/mapas.html) bloqueado para clientes/checadores (302) y visible solo a Admin (200)');
 
+  // 20. Finances Module: RBAC (403 for checker/customer), expense CRUD, negative amount rejected, P&L accuracy
+  assert.equal((await req('/api/admin/finances/summary', {}, chkLogin.cookie, '10.10.0.1')).status, 403);
+  assert.equal((await req('/api/admin/finances/summary', {}, custLogin.cookie, '10.10.0.2')).status, 403);
+  const badExp = await req(`/api/admin/finances/events/${clavijero.id}/expenses`, {
+    method: 'POST', body: { category: 'Publicidad', concept: 'Negativo', amount: -100 }
+  }, admLogin.cookie, '10.6.0.2');
+  assert.equal(badExp.status, 400);
+
+  const newExp = await req(`/api/admin/finances/events/${clavijero.id}/expenses`, {
+    method: 'POST', body: { category: 'Publicidad', concept: 'SecTest Meta Ads', amount: 1500 }
+  }, admLogin.cookie, '10.6.0.2');
+  assert.equal(newExp.status, 201);
+  const finSum = await req('/api/admin/finances/summary?period=all', {}, admLogin.cookie, '10.6.0.2');
+  assert.equal(finSum.status, 200);
+  const evFin = finSum.data.events.find(e => e.id === clavijero.id);
+  assert.equal(evFin.netProfit, evFin.grossRevenue - evFin.totalExpenses);
+  await req(`/api/admin/finances/expenses/${newExp.data.expense.id}`, { method: 'DELETE' }, admLogin.cookie, '10.6.0.2');
+  pass('20. Módulo de Finanzas protegido (403 a no-admins), validación de montos y cálculo exacto de utilidad neta');
+
   cleanupTestData();
   console.log(`\nALL ${results.length} SECURITY & ANTI-OVERSELLING TESTS PASSED!`);
 }

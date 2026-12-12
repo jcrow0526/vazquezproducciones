@@ -922,6 +922,144 @@ async function handleApi(req, res, urlObj) {
       }
     }
 
+    // === ADMIN FINANCES (P&L BY EVENT, PAST vs CURRENT, EXPENSES & CSV EXPORT) ===
+    if ((pathname === '/api/admin/finances/summary' || pathname === '/api/admin/finances/export.csv') && method === 'GET') {
+      releaseExpiredPendingOrders();
+      const period = urlObj.searchParams.get('period') || 'all'; // all | current | past
+      const todayIso = new Date().toISOString().slice(0, 10);
+
+      const eventsRows = db.prepare(`
+        SELECT e.id, e.title, e.venue_name, e.city, e.event_date, e.event_time, e.status,
+          COALESCE((SELECT SUM(o.total_amount) FROM orders o WHERE o.event_id = e.id AND o.status = 'confirmed' AND o.payment_status = 'paid'), 0) AS gross_revenue,
+          COALESCE((SELECT SUM(o.ticket_count) FROM orders o WHERE o.event_id = e.id AND o.status = 'confirmed' AND o.payment_status = 'paid'), 0) AS tickets_sold,
+          COALESCE((SELECT COUNT(*) FROM orders o WHERE o.event_id = e.id AND o.status = 'confirmed' AND o.payment_status = 'paid'), 0) AS orders_count
+        FROM events e
+        ORDER BY e.event_date DESC, e.event_time DESC
+      `).all();
+
+      const allExpenses = db.prepare('SELECT event_id, category, amount FROM event_expenses').all();
+      const expByEvent = new Map();
+      for (const ex of allExpenses) {
+        if (!expByEvent.has(ex.event_id)) expByEvent.set(ex.event_id, { total: 0, byCategory: {} });
+        const entry = expByEvent.get(ex.event_id);
+        const amt = Number(ex.amount || 0);
+        entry.total += amt;
+        entry.byCategory[ex.category] = (entry.byCategory[ex.category] || 0) + amt;
+      }
+
+      const items = eventsRows
+        .map(ev => {
+          const isPast = String(ev.event_date || '') < todayIso;
+          const exp = expByEvent.get(ev.id) || { total: 0, byCategory: {} };
+          const grossRevenue = Number(ev.gross_revenue || 0);
+          const totalExpenses = Number(exp.total || 0);
+          const adSpend = Number(exp.byCategory['Publicidad'] || 0);
+          const netProfit = grossRevenue - totalExpenses;
+          const marginPct = grossRevenue > 0 ? +((netProfit / grossRevenue) * 100).toFixed(1) : (totalExpenses > 0 ? -100 : 0);
+          return {
+            id: ev.id,
+            title: ev.title,
+            venueName: ev.venue_name,
+            city: ev.city,
+            eventDate: ev.event_date,
+            eventTime: ev.event_time,
+            status: ev.status,
+            isPast,
+            ticketsSold: Number(ev.tickets_sold || 0),
+            ordersCount: Number(ev.orders_count || 0),
+            grossRevenue,
+            adSpend,
+            totalExpenses,
+            expensesByCategory: exp.byCategory,
+            netProfit,
+            marginPct
+          };
+        })
+        .filter(ev => {
+          if (period === 'past') return ev.isPast;
+          if (period === 'current') return !ev.isPast;
+          return true;
+        });
+
+      const totals = items.reduce((acc, it) => {
+        acc.grossRevenue += it.grossRevenue;
+        acc.adSpend += it.adSpend;
+        acc.totalExpenses += it.totalExpenses;
+        acc.ticketsSold += it.ticketsSold;
+        return acc;
+      }, { grossRevenue: 0, adSpend: 0, totalExpenses: 0, ticketsSold: 0 });
+      totals.netProfit = totals.grossRevenue - totals.totalExpenses;
+      totals.marginPct = totals.grossRevenue > 0 ? +((totals.netProfit / totals.grossRevenue) * 100).toFixed(1) : 0;
+
+      if (pathname === '/api/admin/finances/export.csv') {
+        const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const header = ['Evento', 'Fecha', 'Estado Tiempo', 'Recinto', 'Ciudad', 'Boletos Vendidos', 'Ingresos Brutos (MXN)', 'Publicidad (MXN)', 'Total Gastos (MXN)', 'Utilidad Neta (MXN)', 'Margen %'];
+        const lines = [header.map(csvEsc).join(',')];
+        items.forEach(it => {
+          lines.push([
+            it.title, it.eventDate, it.isPast ? 'Pasado' : 'Actual', it.venueName, it.city,
+            it.ticketsSold, it.grossRevenue, it.adSpend, it.totalExpenses, it.netProfit, `${it.marginPct}%`
+          ].map(csvEsc).join(','));
+        });
+        const csv = '\uFEFF' + lines.join('\n');
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="finanzas-vp-${period}-${todayIso}.csv"`
+        });
+        return res.end(csv);
+      }
+
+      return sendJson(res, 200, { period, today: todayIso, totals, events: items });
+    }
+
+    const finExpListMatch = pathname.match(/^\/api\/admin\/finances\/events\/(\d+)\/expenses$/);
+    if (finExpListMatch && method === 'GET') {
+      const eventId = Number(finExpListMatch[1]);
+      const expenses = db.prepare(`
+        SELECT id, event_id AS eventId, category, concept, amount, expense_date AS expenseDate, notes, created_at AS createdAt
+        FROM event_expenses
+        WHERE event_id = ?
+        ORDER BY expense_date DESC, id DESC
+      `).all(eventId);
+      return sendJson(res, 200, { expenses });
+    }
+
+    if (finExpListMatch && method === 'POST') {
+      const eventId = Number(finExpListMatch[1]);
+      const ev = db.prepare('SELECT id, event_date FROM events WHERE id = ?').get(eventId);
+      if (!ev) return sendJson(res, 404, { error: 'Evento no encontrado' });
+
+      const b = await readBody(req);
+      const category = String(b.category || 'Publicidad').trim();
+      const concept = String(b.concept || '').trim();
+      const amount = Number(b.amount);
+      const expenseDate = String(b.expenseDate || ev.event_date || new Date().toISOString().slice(0, 10)).trim();
+      const notes = String(b.notes || '').trim();
+
+      if (!concept || !Number.isFinite(amount) || amount <= 0) {
+        return sendJson(res, 400, { error: 'Ingresa un concepto y un monto mayor a 0.' });
+      }
+
+      const info = db.prepare(`
+        INSERT INTO event_expenses (event_id, category, concept, amount, expense_date, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(eventId, category, concept, amount, expenseDate, notes, currentUser.id);
+
+      const created = db.prepare(`
+        SELECT id, event_id AS eventId, category, concept, amount, expense_date AS expenseDate, notes, created_at AS createdAt
+        FROM event_expenses WHERE id = ?
+      `).get(Number(info.lastInsertRowid));
+      return sendJson(res, 201, { expense: created });
+    }
+
+    const finExpDelMatch = pathname.match(/^\/api\/admin\/finances\/expenses\/(\d+)$/);
+    if (finExpDelMatch && method === 'DELETE') {
+      const expId = Number(finExpDelMatch[1]);
+      db.prepare('DELETE FROM event_expenses WHERE id = ?').run(expId);
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (pathname === '/api/admin/stats' && method === 'GET') {
       const activeEvents = db.prepare("SELECT COUNT(*) AS c FROM events WHERE status = 'published'").get().c;
       const totalEvents = db.prepare('SELECT COUNT(*) AS c FROM events').get().c;
