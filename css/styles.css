@@ -495,7 +495,7 @@ html, body {
 
 .map-hint {
   position: absolute;
-  left: 16px;
+  left: 58px;
   bottom: 16px;
   padding: 6px 12px;
   border-radius: 999px;
@@ -1102,4 +1102,39 @@ html, body {
   background: #ffffff;
   color: #09090b;
   border: 1px solid #d4d4d8;
+}
+
+
+/* Discrete bottom-left moon/sun theme toggle */
+.theme-fab {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 35;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.45;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  transition: opacity 0.2s ease, transform 0.15s ease, color 0.15s ease;
+}
+
+.theme-fab:hover,
+.theme-fab:focus-visible {
+  opacity: 1;
+  color: var(--text);
+  transform: scale(1.06);
+}
+
+@media (max-width: 959px) {
+  .theme-fab {
+    bottom: 68px;
+    left: 12px;
+  }
 }

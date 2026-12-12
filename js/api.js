@@ -46,20 +46,46 @@
   }
 
   function initTheme() {
+    const MOON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+    const SUN_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+
+    let fab = document.getElementById('vpThemeFab');
+    if (!fab && document.body) {
+      fab = document.createElement('button');
+      fab.id = 'vpThemeFab';
+      fab.type = 'button';
+      fab.className = 'theme-fab';
+      fab.setAttribute('aria-label', 'Cambiar tema visual');
+      fab.title = 'Cambiar tema (Blanco y Negro / Oscuro)';
+      document.body.appendChild(fab);
+    }
+
     const apply = (theme) => {
       const t = theme === 'mono' ? 'mono' : 'dark';
       document.documentElement.setAttribute('data-theme', t);
       try { localStorage.setItem('vp_theme', t); } catch {}
+      if (fab) {
+        fab.innerHTML = t === 'mono' ? MOON_SVG : SUN_SVG;
+        fab.title = t === 'mono' ? 'Cambiar a modo oscuro' : 'Cambiar a blanco y negro';
+      }
       document.querySelectorAll('[data-theme-set]').forEach(btn => {
         btn.classList.toggle('is-active', btn.dataset.themeSet === t);
       });
     };
+
+    if (fab) {
+      fab.addEventListener('click', () => {
+        const cur = document.documentElement.getAttribute('data-theme');
+        apply(cur === 'mono' ? 'dark' : 'mono');
+      });
+    }
     document.querySelectorAll('[data-theme-set]').forEach(btn => {
       btn.addEventListener('click', () => apply(btn.dataset.themeSet));
     });
+
     const urlTheme = new URLSearchParams(window.location.search).get('theme');
     const saved = (() => { try { return localStorage.getItem('vp_theme'); } catch { return null; } })();
-    apply(urlTheme || saved || 'mono'); // Default to the editorial B&N logo aesthetic!
+    apply(urlTheme || saved || 'mono');
   }
 
   function escHtml(str) {

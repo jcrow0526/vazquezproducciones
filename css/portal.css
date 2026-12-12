@@ -769,3 +769,32 @@ a { color: inherit; text-decoration: none; }
   .kpi-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .kpi-value { font-size: 26px; }
 }
+
+
+/* Discrete bottom-left moon/sun theme toggle */
+.theme-fab {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 35;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.45;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  transition: opacity 0.2s ease, transform 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.theme-fab:hover,
+.theme-fab:focus-visible {
+  opacity: 1;
+  color: var(--text);
+  border-color: var(--border-strong);
+  transform: scale(1.06);
+}
