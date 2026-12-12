@@ -360,6 +360,80 @@ async function runTests() {
   assert.ok(['disconnected', 'connecting', 'qr_ready', 'connected'].includes(waAdm.data.status));
   pass('21. Bot WhatsApp QR protegido (403 a no-admins) y estado accesible para Admin (200)');
 
+  // 22. Courtesy Tickets: RBAC, $0 atomic seat lock, audit trail, scannable QR, and anti-double-booking
+  assert.equal((await req('/api/admin/courtesies', {}, '', '10.10.0.1')).status, 403);
+  assert.equal((await req('/api/admin/courtesies', {}, custLogin.cookie, '10.10.0.2')).status, 403);
+  assert.equal((await req('/api/admin/courtesies', {}, chkLogin.cookie, '10.10.0.1')).status, 403);
+  assert.equal((await req('/api/admin/courtesies', {
+    method: 'POST',
+    body: { eventId: clavijero.id, recipientName: 'Intruder', seats: [{ id: 'CLV-VIP-C-A-10' }] }
+  }, chkLogin.cookie, '10.10.0.1')).status, 403);
+
+  const cortRes = await req('/api/admin/courtesies', {
+    method: 'POST',
+    body: {
+      eventId: clavijero.id,
+      recipientName: 'Invitado Prensa SecTest',
+      recipientEmail: 'cortesia@sectest.local',
+      recipientPhone: '55 0000 1111',
+      reason: 'Prensa / Medios',
+      notes: 'Cobertura estreno',
+      seats: [{ id: 'CLV-VIP-C-A-10' }],
+      general: []
+    }
+  }, admLogin.cookie, '10.6.0.2');
+  assert.equal(cortRes.status, 201, `Expected 201 courtesy creation, got ${cortRes.status}: ${JSON.stringify(cortRes.data)}`);
+  const cortOrder = cortRes.data.order;
+  assert.equal(cortOrder.totalAmount, 0, 'Courtesy ticket must cost $0');
+  assert.equal(cortOrder.isCourtesy, true);
+  assert.ok(cortOrder.code.startsWith('VP-CORT-'));
+  assert.equal(cortOrder.tickets.length, 1);
+
+  // Double-booking attempt by normal buyer on seat reserved by courtesy must fail with 409!
+  const dupOnCort = await req('/api/orders', {
+    method: 'POST',
+    body: {
+      eventId: clavijero.id,
+      buyerName: 'Comprador Tardío',
+      buyerEmail: 'tardio@sectest.local',
+      seats: [{ id: 'CLV-VIP-C-A-10' }],
+      general: []
+    }
+  }, '', '10.11.0.5');
+  assert.equal(dupOnCort.status, 409, 'Seat locked by courtesy must return 409 to buyers');
+
+  // Courtesy ticket QR must be valid and scannable by checker
+  const cortScan = await req('/api/checker/checkin', {
+    method: 'POST',
+    body: { code: cortOrder.tickets[0].qrToken }
+  }, chkLogin.cookie, '10.10.0.1');
+  assert.equal(cortScan.status, 200);
+  assert.equal(cortScan.data.valid, true);
+
+  // Courtesy appears in admin history with issuer metadata
+  const cortList = await req('/api/admin/courtesies', {}, admLogin.cookie, '10.6.0.2');
+  assert.equal(cortList.status, 200);
+  const foundCort = cortList.data.courtesies.find(c => c.code === cortOrder.code);
+  assert.ok(foundCort, 'Issued courtesy must appear in history');
+  assert.ok(foundCort.issuedByName, 'Issuer admin name must be audited');
+  pass('22. Cortesías Admin ($0): RBAC (403), bloqueo atómico contra doble venta (409), QR escaneable y auditoría');
+
+  // 23. Daily Sales Endpoint & CSV Export: RBAC (403) + accurate daily aggregation
+  assert.equal((await req('/api/admin/sales/daily', {}, '', '10.10.0.1')).status, 403);
+  assert.equal((await req('/api/admin/sales/daily', {}, custLogin.cookie, '10.10.0.2')).status, 403);
+  assert.equal((await req('/api/admin/sales/daily', {}, chkLogin.cookie, '10.10.0.1')).status, 403);
+  const dailyRes = await req('/api/admin/sales/daily?days=30', {}, admLogin.cookie, '10.6.0.2');
+  assert.equal(dailyRes.status, 200);
+  assert.equal(dailyRes.data.days.length, 30);
+  const todayBucket = dailyRes.data.days.find(d => d.day === dailyRes.data.today);
+  assert.ok(todayBucket, 'Today bucket must exist in 30-day series');
+  assert.ok(todayBucket.courtesyTickets >= 1, 'Today bucket must include newly issued courtesy');
+  assert.ok(dailyRes.data.totals.paidTickets >= 1, 'Daily totals must include paid tickets');
+  const dailyCsv = await fetch(BASE + '/api/admin/sales/daily/export.csv?days=14', { headers: { Cookie: admLogin.cookie } });
+  assert.equal(dailyCsv.status, 200);
+  assert.ok((dailyCsv.headers.get('content-type') || '').includes('text/csv'));
+  pass('23. Reporte de Ventas por Día y CSV protegidos (403 a no-admins) con conteo exacto de pagados y cortesías');
+
   cleanupTestData();
   console.log(`\nALL ${results.length} SECURITY & ANTI-OVERSELLING TESTS PASSED!`);
 }

@@ -961,6 +961,361 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 200, result);
     }
 
+    // === ADMIN DAILY SALES REPORT ===
+    if ((pathname === '/api/admin/sales/daily' || pathname === '/api/admin/sales/daily/export.csv') && method === 'GET') {
+      releaseExpiredPendingOrders();
+      const eventId = Number(urlObj.searchParams.get('eventId') || 0);
+      const daysParam = String(urlObj.searchParams.get('days') || '30');
+      const daysNum = daysParam === 'all' ? 0 : Math.min(365, Math.max(1, Number(daysParam) || 30));
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const startStr = daysNum > 0
+        ? new Date(Date.now() - (daysNum - 1) * 86400000).toISOString().slice(0, 10)
+        : '';
+
+      const where = ["o.status = 'confirmed'", "o.payment_status = 'paid'"];
+      const params = [];
+      if (eventId > 0) {
+        where.push('o.event_id = ?');
+        params.push(eventId);
+      }
+      if (startStr) {
+        where.push('substr(o.created_at, 1, 10) >= ?');
+        params.push(startStr);
+      }
+
+      const rawRows = db.prepare(`
+        SELECT
+          substr(o.created_at, 1, 10) AS day,
+          COUNT(*) AS orders_count,
+          SUM(CASE WHEN COALESCE(o.is_courtesy, 0) = 0 THEN 1 ELSE 0 END) AS paid_orders,
+          SUM(CASE WHEN COALESCE(o.is_courtesy, 0) = 1 THEN 1 ELSE 0 END) AS courtesy_orders,
+          COALESCE(SUM(CASE WHEN COALESCE(o.is_courtesy, 0) = 0 THEN o.ticket_count ELSE 0 END), 0) AS paid_tickets,
+          COALESCE(SUM(CASE WHEN COALESCE(o.is_courtesy, 0) = 1 THEN o.ticket_count ELSE 0 END), 0) AS courtesy_tickets,
+          COALESCE(SUM(o.ticket_count), 0) AS total_tickets,
+          COALESCE(SUM(o.total_amount), 0) AS revenue
+        FROM orders o
+        WHERE ${where.join(' AND ')}
+        GROUP BY substr(o.created_at, 1, 10)
+        ORDER BY day ASC
+      `).all(...params);
+
+      const byDay = new Map();
+      for (const r of rawRows) {
+        byDay.set(r.day, {
+          day: r.day,
+          ordersCount: Number(r.orders_count || 0),
+          paidOrders: Number(r.paid_orders || 0),
+          courtesyOrders: Number(r.courtesy_orders || 0),
+          paidTickets: Number(r.paid_tickets || 0),
+          courtesyTickets: Number(r.courtesy_tickets || 0),
+          totalTickets: Number(r.total_tickets || 0),
+          revenue: Number(r.revenue || 0)
+        });
+      }
+
+      let daysSeries = [];
+      if (daysNum > 0) {
+        for (let i = daysNum - 1; i >= 0; i--) {
+          const dStr = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+          daysSeries.push(byDay.get(dStr) || {
+            day: dStr,
+            ordersCount: 0,
+            paidOrders: 0,
+            courtesyOrders: 0,
+            paidTickets: 0,
+            courtesyTickets: 0,
+            totalTickets: 0,
+            revenue: 0
+          });
+        }
+      } else {
+        daysSeries = Array.from(byDay.values());
+      }
+
+      const totals = daysSeries.reduce((acc, d) => {
+        acc.totalOrders += d.ordersCount;
+        acc.paidTickets += d.paidTickets;
+        acc.courtesyTickets += d.courtesyTickets;
+        acc.totalTickets += d.totalTickets;
+        acc.totalRevenue += d.revenue;
+        if (d.totalTickets > 0) acc.activeDays += 1;
+        if (!acc.bestDay || d.totalTickets > acc.bestDay.totalTickets) {
+          acc.bestDay = { day: d.day, totalTickets: d.totalTickets, revenue: d.revenue };
+        }
+        return acc;
+      }, { totalOrders: 0, paidTickets: 0, courtesyTickets: 0, totalTickets: 0, totalRevenue: 0, activeDays: 0, bestDay: null });
+
+      totals.avgTicketsPerActiveDay = totals.activeDays > 0 ? +(totals.totalTickets / totals.activeDays).toFixed(1) : 0;
+
+      if (pathname === '/api/admin/sales/daily/export.csv') {
+        const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const header = ['Fecha', 'Órdenes', 'Boletos Pagados', 'Cortesías', 'Total Boletos', 'Ingresos (MXN)'];
+        const lines = [header.map(csvEsc).join(',')];
+        [...daysSeries].reverse().forEach(d => {
+          lines.push([d.day, d.ordersCount, d.paidTickets, d.courtesyTickets, d.totalTickets, d.revenue].map(csvEsc).join(','));
+        });
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="ventas-diarias-vp-${todayStr}.csv"`
+        });
+        return res.end('\uFEFF' + lines.join('\n'));
+      }
+
+      return sendJson(res, 200, {
+        eventId: eventId || null,
+        daysRange: daysParam,
+        today: todayStr,
+        totals,
+        days: daysSeries
+      });
+    }
+
+    // === ADMIN COURTESY TICKETS (LIST + ISSUE WITH ATOMIC SEAT LOCK & AUDIT) ===
+    if (pathname === '/api/admin/courtesies' && method === 'GET') {
+      releaseExpiredPendingOrders();
+      const eventId = Number(urlObj.searchParams.get('eventId') || 0);
+      const rows = db.prepare(`
+        SELECT o.*,
+               e.title AS event_title, e.venue_name, e.city, e.event_date, e.event_time,
+               u.name AS issued_by_name, u.email AS issued_by_email
+        FROM orders o
+        JOIN events e ON e.id = o.event_id
+        LEFT JOIN users u ON u.id = o.issued_by
+        WHERE COALESCE(o.is_courtesy, 0) = 1 ${eventId > 0 ? 'AND o.event_id = ?' : ''}
+        ORDER BY o.created_at DESC, o.id DESC
+        LIMIT 300
+      `).all(...(eventId > 0 ? [eventId] : []));
+
+      let totalTickets = 0;
+      let activeTickets = 0;
+      let checkedInTickets = 0;
+      let cancelledTickets = 0;
+
+      const courtesies = rows.map(r => {
+        const tickets = getTicketsByOrderId(r.id);
+        for (const t of tickets) {
+          totalTickets += 1;
+          if (t.status === 'checked_in') checkedInTickets += 1;
+          else if (t.status === 'cancelled' || r.status === 'cancelled') cancelledTickets += 1;
+          else activeTickets += 1;
+        }
+        return {
+          id: r.id,
+          code: r.code,
+          eventId: r.event_id,
+          eventTitle: r.event_title,
+          venueName: r.venue_name,
+          city: r.city,
+          eventDate: r.event_date,
+          eventTime: r.event_time,
+          recipientName: r.buyer_name,
+          recipientEmail: r.buyer_email,
+          recipientPhone: r.buyer_phone,
+          reason: r.courtesy_reason || 'Cortesía',
+          issuedBy: r.issued_by || null,
+          issuedByName: r.issued_by_name || 'Administrador',
+          seats: JSON.parse(r.seats_json || '[]'),
+          general: JSON.parse(r.general_json || '[]'),
+          tickets,
+          ticketCount: r.ticket_count,
+          status: r.status,
+          createdAt: r.created_at
+        };
+      });
+
+      return sendJson(res, 200, {
+        summary: {
+          totalOrders: courtesies.length,
+          totalTickets,
+          activeTickets,
+          checkedInTickets,
+          cancelledTickets
+        },
+        courtesies
+      });
+    }
+
+    if (pathname === '/api/admin/courtesies' && method === 'POST') {
+      const b = await readBody(req);
+      const eventId = Number(b.eventId);
+      const rawSeats = Array.isArray(b.seats) ? b.seats : [];
+      const rawGeneral = Array.isArray(b.general) ? b.general : [];
+      const recipientName = String(b.recipientName || '').trim();
+      const rawEmail = String(b.recipientEmail || '').trim().toLowerCase();
+      const recipientEmail = rawEmail || 'cortesia@vazsquezproducciones.com';
+      const recipientPhone = String(b.recipientPhone || '').trim();
+      const reasonBase = String(b.reason || 'Invitado VIP').trim();
+      const notes = String(b.notes || '').trim();
+      const courtesyReason = notes ? `${reasonBase} — ${notes}` : reasonBase;
+
+      if (!eventId || (rawSeats.length === 0 && rawGeneral.length === 0)) {
+        return sendJson(res, 400, { error: 'Selecciona un evento y al menos un asiento o lugar para emitir la cortesía.' });
+      }
+      if (!recipientName) {
+        return sendJson(res, 400, { error: 'Ingresa el nombre del invitado o beneficiario de la cortesía.' });
+      }
+      if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+        return sendJson(res, 400, { error: 'El correo electrónico del invitado no es válido.' });
+      }
+
+      const eventRow = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+      if (!eventRow) {
+        return sendJson(res, 404, { error: 'Evento no encontrado.' });
+      }
+
+      const venueDef = getVenue(eventRow.venue_key);
+      if (!venueDef) {
+        return sendJson(res, 500, { error: 'Configuración de recinto no encontrada en el servidor.' });
+      }
+
+      // 1. Validate numbered seats authoritatively
+      const seenSeatIds = new Set();
+      const verifiedSeats = [];
+      let ticketCount = 0;
+      for (const s of rawSeats) {
+        const seatId = String(typeof s === 'string' ? s : (s?.id || '')).trim();
+        if (!seatId || seenSeatIds.has(seatId)) {
+          return sendJson(res, 400, { error: 'Selección de asientos inválida o duplicada.' });
+        }
+        const realSeat = venueDef.seatMap.get(seatId);
+        if (!realSeat) {
+          return sendJson(res, 400, { error: `El asiento "${seatId}" no existe en este recinto.` });
+        }
+        seenSeatIds.add(seatId);
+        verifiedSeats.push(realSeat);
+        ticketCount += 1;
+      }
+
+      // 2. Validate General Admission areas authoritatively
+      const generalByArea = new Map();
+      for (const g of rawGeneral) {
+        const areaId = String(g?.areaId || '').trim();
+        const qty = Number(g?.qty);
+        if (!areaId || !Number.isInteger(qty) || qty <= 0) {
+          return sendJson(res, 400, { error: 'Cantidad inválida para zona sin numeración.' });
+        }
+        const realArea = venueDef.generalMap.get(areaId);
+        if (!realArea) {
+          return sendJson(res, 400, { error: `La zona general "${areaId}" no existe en este recinto.` });
+        }
+        generalByArea.set(areaId, (generalByArea.get(areaId) || 0) + qty);
+      }
+
+      const verifiedGeneral = [];
+      for (const [areaId, qty] of generalByArea.entries()) {
+        const realArea = venueDef.generalMap.get(areaId);
+        verifiedGeneral.push({
+          areaId: realArea.id,
+          label: realArea.label,
+          zone: realArea.zone,
+          qty
+        });
+        ticketCount += qty;
+      }
+
+      if (ticketCount === 0 || ticketCount > 30) {
+        return sendJson(res, 400, { error: 'Cantidad inválida (mínimo 1, máximo 30 boletos por cortesía).' });
+      }
+
+      releaseExpiredPendingOrders();
+      const code = 'VP-CORT-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+
+      let orderId;
+      let createdTickets;
+      try {
+        db.exec('BEGIN IMMEDIATE');
+
+        if (verifiedGeneral.length > 0) {
+          const activeGenOrders = db.prepare("SELECT general_json FROM orders WHERE event_id = ? AND status = 'confirmed'").all(eventId);
+          const soldByArea = {};
+          for (const row of activeGenOrders) {
+            try {
+              const arr = JSON.parse(row.general_json || '[]');
+              for (const item of arr) {
+                soldByArea[item.areaId] = (soldByArea[item.areaId] || 0) + Number(item.qty || 0);
+              }
+            } catch {}
+          }
+          for (const g of verifiedGeneral) {
+            const realArea = venueDef.generalMap.get(g.areaId);
+            const alreadySold = soldByArea[g.areaId] || 0;
+            if (alreadySold + g.qty > realArea.capacity) {
+              const remaining = Math.max(0, realArea.capacity - alreadySold);
+              db.exec('ROLLBACK');
+              return sendJson(res, 409, {
+                error: `Cupo insuficiente en ${realArea.label}. Solo quedan ${remaining} lugares disponibles.`
+              });
+            }
+          }
+        }
+
+        const orderInfo = db.prepare(`
+          INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, buyer_phone, seats_json, general_json, ticket_count, total_amount, status, payment_provider, payment_status, expires_at, is_courtesy, courtesy_reason, issued_by)
+          VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, 'confirmed', 'courtesy', 'paid', '', 1, ?, ?)
+        `).run(
+          code,
+          eventId,
+          recipientName,
+          recipientEmail,
+          recipientPhone,
+          JSON.stringify(verifiedSeats),
+          JSON.stringify(verifiedGeneral),
+          ticketCount,
+          courtesyReason,
+          currentUser.id
+        );
+        orderId = Number(orderInfo.lastInsertRowid);
+        const insSeat = db.prepare('INSERT INTO reserved_seats (event_id, seat_id, order_id) VALUES (?, ?, ?)');
+        for (const s of verifiedSeats) {
+          insSeat.run(eventId, s.id, orderId);
+        }
+        createdTickets = createTicketsForOrder(orderId, eventId, verifiedSeats, verifiedGeneral);
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        if (String(err.message).includes('UNIQUE')) {
+          return sendJson(res, 409, { error: 'Uno o más asientos seleccionados ya están ocupados. Actualiza el mapa e intenta de nuevo.' });
+        }
+        throw err;
+      }
+
+      const createdOrderObj = {
+        id: orderId,
+        code,
+        eventId,
+        eventTitle: eventRow.title,
+        venueName: eventRow.venue_name,
+        eventDate: eventRow.event_date,
+        eventTime: eventRow.event_time,
+        buyerName: recipientName,
+        buyerEmail: recipientEmail,
+        buyerPhone: recipientPhone,
+        recipientName,
+        recipientEmail,
+        recipientPhone,
+        isCourtesy: true,
+        reason: courtesyReason,
+        issuedBy: currentUser.id,
+        issuedByName: currentUser.name,
+        seats: verifiedSeats,
+        general: verifiedGeneral,
+        tickets: createdTickets,
+        ticketCount,
+        totalAmount: 0,
+        status: 'confirmed',
+        paymentProvider: 'courtesy',
+        paymentStatus: 'paid'
+      };
+
+      if (recipientPhone) {
+        whatsapp.sendOrderTickets(createdOrderObj, createdTickets).catch(() => {});
+      }
+
+      return sendJson(res, 201, { order: createdOrderObj });
+    }
+
     // === ADMIN FINANCES (P&L BY EVENT, PAST vs CURRENT, EXPENSES & CSV EXPORT) ===
     if ((pathname === '/api/admin/finances/summary' || pathname === '/api/admin/finances/export.csv') && method === 'GET') {
       releaseExpiredPendingOrders();
@@ -1102,12 +1457,20 @@ async function handleApi(req, res, urlObj) {
     if (pathname === '/api/admin/stats' && method === 'GET') {
       const activeEvents = db.prepare("SELECT COUNT(*) AS c FROM events WHERE status = 'published'").get().c;
       const totalEvents = db.prepare('SELECT COUNT(*) AS c FROM events').get().c;
-      const orderStats = db.prepare("SELECT COALESCE(SUM(ticket_count),0) AS tickets, COALESCE(SUM(total_amount),0) AS revenue, COUNT(*) AS count FROM orders WHERE status = 'confirmed'").get();
+      const orderStats = db.prepare(`
+        SELECT
+          COALESCE(SUM(ticket_count),0) AS tickets,
+          COALESCE(SUM(CASE WHEN COALESCE(is_courtesy,0) = 1 THEN ticket_count ELSE 0 END), 0) AS courtesy_tickets,
+          COALESCE(SUM(total_amount),0) AS revenue,
+          COUNT(*) AS count
+        FROM orders WHERE status = 'confirmed'
+      `).get();
       const usersCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
       return sendJson(res, 200, {
         activeEvents,
         totalEvents,
         ticketsSold: orderStats.tickets,
+        courtesyTickets: orderStats.courtesy_tickets,
         revenue: orderStats.revenue,
         ordersCount: orderStats.count,
         usersCount
@@ -1236,6 +1599,8 @@ async function handleApi(req, res, urlObj) {
         general: JSON.parse(r.general_json || '[]'),
         ticketCount: r.ticket_count,
         totalAmount: r.total_amount,
+        isCourtesy: Boolean(r.is_courtesy),
+        courtesyReason: r.courtesy_reason || '',
         status: r.status,
         createdAt: r.created_at
       }));

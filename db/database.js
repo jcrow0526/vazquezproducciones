@@ -169,6 +169,15 @@ try {
   if (!ordCols.some(c => c.name === 'expires_at')) {
     db.exec("ALTER TABLE orders ADD COLUMN expires_at TEXT DEFAULT ''");
   }
+  if (!ordCols.some(c => c.name === 'is_courtesy')) {
+    db.exec('ALTER TABLE orders ADD COLUMN is_courtesy INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!ordCols.some(c => c.name === 'courtesy_reason')) {
+    db.exec("ALTER TABLE orders ADD COLUMN courtesy_reason TEXT DEFAULT ''");
+  }
+  if (!ordCols.some(c => c.name === 'issued_by')) {
+    db.exec('ALTER TABLE orders ADD COLUMN issued_by INTEGER');
+  }
 } catch (err) {
   console.error('[DB migration warning]', err.message);
 }
@@ -650,8 +659,17 @@ function seedIfEmpty() {
 
             const tktCount = picked.length + genArr.reduce((a, g) => a + g.qty, 0);
             const code = 'VP-2026-' + crypto.randomBytes(5).toString('hex').toUpperCase();
-            const dayPad = String(1 + (ordNum % 10)).padStart(2, '0');
-            const createdAt = isPast ? `${ev.event_date} 14:20:00` : `2026-12-${dayPad} 18:15:00`;
+            // Spread order dates realistically across ~18 days so "Ventas por Día" shows a natural curve
+            let createdAt;
+            if (isPast) {
+              const evMs = new Date(`${ev.event_date}T18:00:00Z`).getTime();
+              const daysBefore = Math.floor(nextRand() * 18);
+              createdAt = new Date(evMs - daysBefore * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+            } else {
+              const nowMs = Date.now();
+              const daysAgo = Math.floor(nextRand() * 20);
+              createdAt = new Date(nowMs - daysAgo * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+            }
 
             const ordInfo = insOrd.run(
               code, buyer.userId, ev.id, buyer.name, buyer.email, buyer.phone,
@@ -735,6 +753,72 @@ function seedIfEmpty() {
         try { db.exec('ROLLBACK'); } catch {}
         console.error('[Demo seed v3 error]', err);
       }
+    }
+  }
+
+  // Spread dates & seed a few realistic courtesy tickets for demo presentation (v4)
+  const demoV4 = db.prepare("SELECT value FROM settings WHERE key = 'demo_data_seeded_v4'").get();
+  if (!demoV4) {
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      // Spread existing upcoming orders over last 18 days so daily sales chart looks rich immediately
+      const upOrders = db.prepare(`
+        SELECT o.id FROM orders o
+        JOIN events e ON e.id = o.event_id
+        WHERE e.event_date >= '2026-12-01' AND o.is_courtesy = 0
+        ORDER BY o.id ASC
+      `).all();
+      const updDate = db.prepare('UPDATE orders SET created_at = ? WHERE id = ?');
+      const nowMs = Date.now();
+      upOrders.forEach((o, i) => {
+        // Weighted slightly toward more recent days
+        const daysAgo = Math.floor(((i * 7 + (i % 5) * 3) % 18));
+        const hr = String(9 + (i % 13)).padStart(2, '0');
+        const dt = new Date(nowMs - daysAgo * 86400000).toISOString().slice(0, 10) + ` ${hr}:25:00`;
+        updDate.run(dt, o.id);
+      });
+
+      // Seed 4 realistic courtesy orders if none exist
+      const hasCourtesies = db.prepare('SELECT COUNT(*) AS c FROM orders WHERE is_courtesy = 1').get().c;
+      if (hasCourtesies === 0) {
+        const { getVenue } = require('../services/venue-registry');
+        const adminRow = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get();
+        const upcomingEvs = db.prepare("SELECT * FROM events WHERE event_date >= '2026-12-01' ORDER BY event_date ASC LIMIT 4").all();
+        const courtesySamples = [
+          ['Laura Saldívar (Prensa)', 'prensa@diariocultural.mx', '229 410 2201', 'Prensa / Medios', 2],
+          ['Patrocinador Casa Noble', 'eventos@casanoble.mx', '55 3910 8820', 'Patrocinador', 4],
+          ['Invitado Especial Dirección', 'direccion@invitados.mx', '492 800 1122', 'Invitado VIP', 2],
+          ['Ganador Dinámica Instagram', 'ganador.ig@correo.mx', '449 512 9087', 'Promoción / Rifa', 2]
+        ];
+        const testReserved = new Set(['CLV-VIP-C-A-10', 'CLV-VIP-C-A-11', 'CLV-VIP-C-A-12', 'CLV-VIP-C-A-15']);
+        const insOrd = db.prepare(`
+          INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, buyer_phone, seats_json, general_json, ticket_count, total_amount, status, payment_provider, payment_status, is_courtesy, courtesy_reason, issued_by, created_at)
+          VALUES (?, NULL, ?, ?, ?, ?, ?, '[]', ?, 0, 'confirmed', 'courtesy', 'paid', 1, ?, ?, ?)
+        `);
+        const insSeat = db.prepare('INSERT INTO reserved_seats (event_id, seat_id, order_id) VALUES (?, ?, ?)');
+
+        upcomingEvs.forEach((ev, idx) => {
+          const venue = getVenue(ev.venue_key);
+          if (!venue) return;
+          const taken = new Set(db.prepare('SELECT seat_id FROM reserved_seats WHERE event_id = ?').all(ev.id).map(r => r.seat_id));
+          const [name, email, phone, reason, qty] = courtesySamples[idx % courtesySamples.length];
+          const avail = Array.from(venue.seatMap.values()).filter(s => !taken.has(s.id) && !testReserved.has(s.id));
+          const picked = avail.slice(0, qty);
+          if (!picked.length) return;
+          const code = 'VP-CORT-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+          const dt = new Date(nowMs - (idx + 1) * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+          const info = insOrd.run(code, ev.id, name, email, phone, JSON.stringify(picked), picked.length, reason, adminRow ? adminRow.id : null, dt);
+          const orderId = Number(info.lastInsertRowid);
+          for (const s of picked) insSeat.run(ev.id, s.id, orderId);
+          createTicketsForOrder(orderId, ev.id, picked, []);
+        });
+      }
+
+      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('demo_data_seeded_v4', '1')").run();
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      console.error('[Demo seed v4 error]', err);
     }
   }
 }

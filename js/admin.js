@@ -1,5 +1,5 @@
 (function () {
-  const { VENUE_CATALOG, api, formatMXN, formatDateES, initTheme, escHtml } = window.VP;
+  const { VENUE_CATALOG, api, formatMXN, formatDateES, initTheme, escHtml, renderQrSvg } = window.VP;
   initTheme();
 
   let currentUser = null;
@@ -104,9 +104,41 @@
     document.getElementById('kpiUsers').textContent = stats.usersCount;
 
     adminEvents = evData.events || [];
+    populateAdminEventSelects(adminEvents);
     renderEventsTable(adminEvents);
     renderOrdersTable(ordData.orders || []);
     renderUsersTable(usrData.users || []);
+  }
+
+  function populateAdminEventSelects(events) {
+    const dailySel = document.getElementById('dailyEventFilter');
+    const cortFilterSel = document.getElementById('courtesyFilterEvent');
+    const cortModalSel = document.getElementById('cortEventSelect');
+
+    const prevDaily = dailySel ? dailySel.value : '0';
+    const prevCortFilter = cortFilterSel ? cortFilterSel.value : '0';
+    const prevCortModal = cortModalSel ? cortModalSel.value : '';
+
+    const optsAll = '<option value="0">Todos los eventos</option>' + events.map(ev =>
+      `<option value="${ev.id}">${escHtml(ev.title)} — ${escHtml(ev.eventDate)}</option>`
+    ).join('');
+
+    if (dailySel) {
+      dailySel.innerHTML = optsAll;
+      if ([...dailySel.options].some(o => o.value === prevDaily)) dailySel.value = prevDaily;
+    }
+    if (cortFilterSel) {
+      cortFilterSel.innerHTML = optsAll;
+      if ([...cortFilterSel.options].some(o => o.value === prevCortFilter)) cortFilterSel.value = prevCortFilter;
+    }
+    if (cortModalSel) {
+      cortModalSel.innerHTML = events.map(ev =>
+        `<option value="${ev.id}">${escHtml(ev.title)} (${escHtml(ev.venueName)} · ${escHtml(ev.eventDate)})</option>`
+      ).join('');
+      if (prevCortModal && [...cortModalSel.options].some(o => o.value === prevCortModal)) {
+        cortModalSel.value = prevCortModal;
+      }
+    }
   }
 
   function renderEventsTable(events) {
@@ -167,7 +199,11 @@
       ].join(', ');
       return `
         <tr>
-          <td><span class="ticket-code" style="font-size:11px">${escHtml(o.code)}</span></td>
+          <td>
+            <span class="ticket-code" style="font-size:11px">${escHtml(o.code)}</span>
+            ${o.isCourtesy ? '<div style="margin-top:4px"><span class="badge badge-courtesy" style="font-size:9px;padding:2px 7px">Cortesía</span></div>' : ''}
+            <div style="font-size:10.5px;color:var(--text-muted);margin-top:2px">${escHtml((o.createdAt || '').slice(0, 16))}</div>
+          </td>
           <td>
             <strong>${escHtml(o.eventTitle)}</strong>
             <div style="font-size:11px;color:var(--text-muted)">${escHtml(o.venueName)}</div>
@@ -175,9 +211,10 @@
           <td>
             <div>${escHtml(o.buyerName)}</div>
             <div style="font-size:11px;color:var(--text-muted)">${escHtml(o.buyerEmail)}</div>
+            ${o.isCourtesy && o.courtesyReason ? `<div style="font-size:10.5px;color:var(--text-muted)">Motivo: ${escHtml(o.courtesyReason)}</div>` : ''}
           </td>
           <td style="font-size:11.5px">${escHtml(seatsStr)} (${o.ticketCount})</td>
-          <td><strong>${formatMXN(o.totalAmount)}</strong></td>
+          <td><strong>${o.isCourtesy ? '$0 (Cortesía)' : formatMXN(o.totalAmount)}</strong></td>
           <td>${o.status === 'confirmed' ? 'Confirmada' : 'Cancelada'}</td>
           <td>
             ${o.status === 'confirmed'
@@ -373,10 +410,14 @@
         b.classList.toggle('btn-ghost', b !== btn);
       });
       document.getElementById('tabEvents').style.display = target === 'events' ? '' : 'none';
+      document.getElementById('tabDaily').style.display = target === 'daily' ? '' : 'none';
+      document.getElementById('tabCourtesies').style.display = target === 'courtesies' ? '' : 'none';
       document.getElementById('tabFinances').style.display = target === 'finances' ? '' : 'none';
       document.getElementById('tabOrders').style.display = target === 'orders' ? '' : 'none';
       document.getElementById('tabUsers').style.display = target === 'users' ? '' : 'none';
       document.getElementById('tabWhatsapp').style.display = target === 'whatsapp' ? '' : 'none';
+      if (target === 'daily') loadDailySales();
+      if (target === 'courtesies') loadCourtesies();
       if (target === 'finances') loadFinances();
       if (target === 'whatsapp') startWhatsappPolling();
       else stopWhatsappPolling();
@@ -508,6 +549,435 @@
     } finally {
       btn.disabled = false;
     }
+  });
+
+  // === DAILY SALES MODULE ===
+  let activeDailyRange = '30';
+
+  function renderDailyChart(days) {
+    const box = document.getElementById('dailyChartBox');
+    if (!days || !days.length) {
+      box.innerHTML = '<div style="padding:32px;text-align:center;color:var(--text-muted);font-size:12.5px">Sin ventas registradas en este periodo.</div>';
+      return;
+    }
+
+    const maxVal = Math.max(1, ...days.map(d => d.totalTickets));
+    const barW = days.length > 45 ? 14 : (days.length > 20 ? 22 : 34);
+    const gap = days.length > 45 ? 5 : 8;
+    const padLeft = 42;
+    const padRight = 16;
+    const padTop = 26;
+    const padBottom = 38;
+    const plotH = 180;
+    const plotW = Math.max(540, days.length * (barW + gap));
+    const totalW = padLeft + plotW + padRight;
+    const totalH = padTop + plotH + padBottom;
+
+    // 4 horizontal grid ticks
+    const gridSteps = [0, 0.25, 0.5, 0.75, 1];
+    const gridLines = gridSteps.map(frac => {
+      const y = padTop + plotH - frac * plotH;
+      const val = Math.round(maxVal * frac);
+      return `
+        <line x1="${padLeft}" y1="${y.toFixed(1)}" x2="${totalW - padRight}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="${frac === 0 ? 'none' : '3 4'}" />
+        <text x="${padLeft - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10">${val}</text>
+      `;
+    }).join('');
+
+    const labelEvery = days.length > 40 ? Math.ceil(days.length / 12) : (days.length > 18 ? 2 : 1);
+    const stepW = plotW / days.length;
+    const actualBarW = Math.min(barW, Math.max(6, stepW - gap));
+
+    const bars = days.map((d, i) => {
+      const x = padLeft + i * stepW + (stepW - actualBarW) / 2;
+      const totalHBar = (d.totalTickets / maxVal) * plotH;
+      const paidH = (d.paidTickets / maxVal) * plotH;
+      const cortH = (d.courtesyTickets / maxVal) * plotH;
+
+      const yPaid = padTop + plotH - paidH;
+      const yCort = yPaid - cortH;
+      const shortDate = d.day.slice(5).split('-').reverse().join('/');
+      const tooltip = `${d.day} · Total: ${d.totalTickets} boletos (${d.paidTickets} pagados, ${d.courtesyTickets} cortesías) · ${formatMXN(d.revenue)}`;
+
+      return `
+        <g>
+          <title>${escHtml(tooltip)}</title>
+          ${paidH > 0 ? `<rect x="${x.toFixed(1)}" y="${yPaid.toFixed(1)}" width="${actualBarW.toFixed(1)}" height="${paidH.toFixed(1)}" rx="${cortH > 0 ? 0 : 4}" fill="var(--text)" opacity="0.92"></rect>` : ''}
+          ${cortH > 0 ? `<rect x="${x.toFixed(1)}" y="${yCort.toFixed(1)}" width="${actualBarW.toFixed(1)}" height="${cortH.toFixed(1)}" rx="3" fill="#16a34a"></rect>` : ''}
+          ${d.totalTickets > 0 && actualBarW >= 14 ? `<text x="${(x + actualBarW / 2).toFixed(1)}" y="${(padTop + plotH - totalHBar - 6).toFixed(1)}" text-anchor="middle" fill="var(--text)" font-size="10" font-weight="700">${d.totalTickets}</text>` : ''}
+          ${i % labelEvery === 0 || i === days.length - 1 ? `<text x="${(x + actualBarW / 2).toFixed(1)}" y="${(padTop + plotH + 18).toFixed(1)}" text-anchor="middle" fill="var(--text-muted)" font-size="10">${escHtml(shortDate)}</text>` : ''}
+        </g>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <svg viewBox="0 0 ${totalW} ${totalH}" style="width:100%;min-width:${Math.min(totalW, 640)}px;height:244px;display:block;font-family:var(--font-sans)">
+        ${gridLines}
+        ${bars}
+      </svg>
+    `;
+  }
+
+  async function loadDailySales() {
+    try {
+      const eventId = document.getElementById('dailyEventFilter')?.value || '0';
+      const qs = `eventId=${encodeURIComponent(eventId)}&days=${encodeURIComponent(activeDailyRange)}`;
+      document.getElementById('dailyExportCsvBtn').href = `/api/admin/sales/daily/export.csv?${qs}`;
+
+      const data = await api(`/api/admin/sales/daily?${qs}`);
+      const t = data.totals || {};
+      const days = data.days || [];
+
+      document.getElementById('dailyKpiPaid').textContent = (t.paidTickets || 0).toLocaleString('es-MX');
+      document.getElementById('dailyKpiCort').textContent = (t.courtesyTickets || 0).toLocaleString('es-MX');
+      document.getElementById('dailyKpiRev').textContent = formatMXN(t.totalRevenue || 0);
+      document.getElementById('dailyKpiAvg').textContent = `${t.avgTicketsPerActiveDay || 0} / día`;
+
+      const bestEl = document.getElementById('dailyBestDayText');
+      if (t.bestDay && t.bestDay.totalTickets > 0) {
+        bestEl.textContent = `Mejor día: ${formatDateES(t.bestDay.day)} con ${t.bestDay.totalTickets} boletos (${formatMXN(t.bestDay.revenue)}) · ${t.activeDays} días con movimiento`;
+      } else {
+        bestEl.textContent = 'Sin movimiento de boletos en este periodo.';
+      }
+
+      renderDailyChart(days);
+
+      const activeDaysDesc = [...days].filter(d => d.totalTickets > 0).reverse();
+      const tbody = document.getElementById('dailyTbody');
+      if (!activeDaysDesc.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px">No hay ventas ni cortesías registradas en este rango.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = activeDaysDesc.map(d => `
+        <tr>
+          <td><strong>${escHtml(formatDateES(d.day))}</strong> <span style="font-size:11px;color:var(--text-muted)">(${escHtml(d.day)})</span></td>
+          <td>${d.ordersCount}</td>
+          <td><strong>${d.paidTickets}</strong></td>
+          <td>${d.courtesyTickets > 0 ? `<span class="badge badge-courtesy">${d.courtesyTickets}</span>` : '<span style="color:var(--text-muted)">0</span>'}</td>
+          <td><strong>${d.totalTickets}</strong></td>
+          <td><strong>${formatMXN(d.revenue)}</strong></td>
+        </tr>
+      `).join('');
+    } catch (_) {}
+  }
+
+  document.getElementById('dailyRangePills').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-daily-range]');
+    if (!btn) return;
+    activeDailyRange = btn.dataset.dailyRange;
+    document.querySelectorAll('[data-daily-range]').forEach(b => {
+      b.classList.toggle('btn-primary', b === btn);
+      b.classList.toggle('btn-ghost', b !== btn);
+    });
+    loadDailySales();
+  });
+
+  document.getElementById('dailyEventFilter').addEventListener('change', loadDailySales);
+
+  // === COURTESY TICKETS MODULE ===
+  let courtesiesCache = [];
+  let cortMapEngine = null;
+  let cortCurrentSelection = { seats: [], general: [], totalCount: 0 };
+  const courtesyModal = document.getElementById('courtesyModal');
+  const courtesyQrModal = document.getElementById('courtesyQrModal');
+
+  function updateCourtesySelectionUI(selState) {
+    cortCurrentSelection = selState || { seats: [], general: [], totalCount: 0 };
+    const countEl = document.getElementById('cortSelCount');
+    const chipsBox = document.getElementById('cortSelectedChips');
+    const submitBtn = document.getElementById('cortSubmitBtn');
+
+    countEl.textContent = cortCurrentSelection.totalCount;
+    submitBtn.disabled = cortCurrentSelection.totalCount === 0;
+
+    if (cortCurrentSelection.totalCount === 0) {
+      chipsBox.innerHTML = '<span style="font-size:11.5px;color:var(--text-muted)">Toca asientos en el mapa de la izquierda...</span>';
+      return;
+    }
+
+    const seatChips = cortCurrentSelection.seats.map(s => `
+      <span class="courtesy-chip">
+        ${escHtml(s.row)}-${escHtml(s.number)} (${escHtml(s.zone.toUpperCase())})
+        <button type="button" data-cort-rm-seat="${escHtml(s.id)}" aria-label="Quitar">&times;</button>
+      </span>
+    `).join('');
+
+    const genChips = cortCurrentSelection.general.map(g => `
+      <span class="courtesy-chip">
+        ${escHtml(g.area.label)} ×${g.qty}
+        <button type="button" data-cort-rm-gen="${escHtml(g.area.id)}" aria-label="Quitar">&minus;</button>
+      </span>
+    `).join('');
+
+    chipsBox.innerHTML = seatChips + genChips;
+  }
+
+  async function loadCourtesyEventMap(eventId) {
+    const hint = document.getElementById('cortMapHint');
+    const errBox = document.getElementById('courtesyFormErr');
+    errBox.style.display = 'none';
+    if (!eventId) return;
+
+    hint.textContent = 'Cargando plano y disponibilidad en tiempo real...';
+    try {
+      const data = await api(`/api/events/${eventId}`);
+      const ev = data.event;
+      const venueObj = window.VENUES && window.VENUES[ev.venueKey];
+      if (!venueObj) {
+        hint.textContent = 'Mapa no encontrado para este recinto.';
+        return;
+      }
+
+      if (!cortMapEngine) {
+        cortMapEngine = new window.SeatMapEngine(document.getElementById('courtesyMapContainer'), {
+          maxSelection: 30,
+          onSelectionChange: (state, meta) => {
+            if (meta && meta.limitReached) {
+              hint.textContent = 'Máximo 30 lugares por emisión de cortesía.';
+            }
+            updateCourtesySelectionUI(state);
+          }
+        });
+      }
+
+      cortMapEngine.loadVenue(venueObj, data.occupiedSeats || []);
+      updateCourtesySelectionUI(cortMapEngine.getSelectionState());
+      requestAnimationFrame(() => cortMapEngine.fitToContainer());
+      const freeApprox = Math.max(0, (venueObj.seats || []).length - (data.occupiedSeats || []).length);
+      hint.textContent = `${ev.venueName} · ${freeApprox} asientos numerados disponibles (clic para elegir)`;
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.style.display = 'block';
+    }
+  }
+
+  async function loadCourtesies() {
+    try {
+      const eventId = document.getElementById('courtesyFilterEvent')?.value || '0';
+      const data = await api(`/api/admin/courtesies?eventId=${encodeURIComponent(eventId)}`);
+      courtesiesCache = data.courtesies || [];
+      const s = data.summary || {};
+
+      document.getElementById('cortKpiOrders').textContent = s.totalOrders || 0;
+      document.getElementById('cortKpiTotal').textContent = s.totalTickets || 0;
+      document.getElementById('cortKpiActive').textContent = s.activeTickets || 0;
+      document.getElementById('cortKpiChecked').textContent = s.checkedInTickets || 0;
+
+      const tbody = document.getElementById('courtesiesTbody');
+      if (!courtesiesCache.length) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px">No hay boletos de cortesía emitidos todavía.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = courtesiesCache.map(c => {
+        const seatsStr = [
+          ...(c.seats || []).map(x => `${x.row}-${x.number}`),
+          ...(c.general || []).map(g => `${g.label} ×${g.qty}`)
+        ].join(', ');
+        const checkedIn = (c.tickets || []).filter(t => t.status === 'checked_in').length;
+        let statusHtml = '<span class="badge badge-courtesy">Activa</span>';
+        if (c.status === 'cancelled') {
+          statusHtml = '<span class="badge" style="background:rgba(239,68,68,0.14);color:#ef4444">Cancelada</span>';
+        } else if (checkedIn > 0) {
+          statusHtml = `<span class="badge" style="background:var(--text);color:var(--bg)">Ingresados ${checkedIn}/${c.ticketCount}</span>`;
+        }
+
+        return `
+          <tr>
+            <td>
+              <span class="ticket-code" style="font-size:11px">${escHtml(c.code)}</span>
+              <div style="font-size:10.5px;color:var(--text-muted);margin-top:2px">${escHtml((c.createdAt || '').slice(0, 16))}</div>
+            </td>
+            <td>
+              <strong>${escHtml(c.eventTitle)}</strong>
+              <div style="font-size:11px;color:var(--text-muted)">${escHtml(formatDateES(c.eventDate))} · ${escHtml(c.venueName)}</div>
+            </td>
+            <td>
+              <strong>${escHtml(c.recipientName)}</strong>
+              <div style="font-size:11px;color:var(--text-muted)">${escHtml(c.recipientEmail)}${c.recipientPhone ? ` · ${escHtml(c.recipientPhone)}` : ''}</div>
+            </td>
+            <td style="font-size:11.5px">${escHtml(seatsStr)} <strong>(${c.ticketCount})</strong></td>
+            <td style="font-size:11.5px">${escHtml(c.reason)}</td>
+            <td>
+              <div style="font-size:12px;font-weight:600">${escHtml(c.issuedByName)}</div>
+            </td>
+            <td>${statusHtml}</td>
+            <td>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn btn-outline btn-sm" data-cort-qr="${c.id}">Ver QR</button>
+                ${c.status === 'confirmed' && c.recipientPhone ? `<button type="button" class="btn btn-ghost btn-sm" data-cort-wa="${c.id}">WhatsApp</button>` : ''}
+                ${c.status === 'confirmed' ? `<button type="button" class="btn btn-danger btn-sm" data-cort-cancel="${c.id}">Cancelar</button>` : ''}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (_) {}
+  }
+
+  let activeQrCourtesy = null;
+
+  function openCourtesyQrModal(orderObj) {
+    activeQrCourtesy = orderObj;
+    document.getElementById('cortQrTitle').textContent = `Cortesía ${orderObj.code}`;
+    document.getElementById('cortQrSub').textContent = `${orderObj.eventTitle} · ${formatDateES(orderObj.eventDate)} ${orderObj.eventTime || ''} hrs · ${orderObj.venueName}`;
+    document.getElementById('cortQrMeta').innerHTML = `
+      <div><strong>Invitado:</strong> ${escHtml(orderObj.recipientName || orderObj.buyerName)} ${orderObj.recipientPhone ? `(${escHtml(orderObj.recipientPhone)})` : ''}</div>
+      <div><strong>Motivo:</strong> ${escHtml(orderObj.reason || 'Cortesía')} · <strong>Emitido por:</strong> ${escHtml(orderObj.issuedByName || (currentUser ? currentUser.name : 'Admin'))} · <strong>Costo:</strong> $0 MXN (Cortesía)</div>
+    `;
+
+    const tickets = orderObj.tickets || [];
+    const grid = document.getElementById('cortQrGrid');
+    if (!tickets.length) {
+      grid.innerHTML = '<p style="color:var(--text-muted);font-size:12px">No hay boletos individuales generados.</p>';
+    } else {
+      grid.innerHTML = tickets.map(t => {
+        const stBadge = t.status === 'checked_in'
+          ? '<span class="badge" style="background:var(--text);color:var(--bg)">Ya escaneado</span>'
+          : (t.status === 'cancelled'
+            ? '<span class="badge" style="background:#ef4444;color:#fff">Cancelado</span>'
+            : '<span class="badge badge-courtesy">Válido · Cortesía</span>');
+        return `
+          <div class="qr-ticket-card">
+            ${renderQrSvg(t.qrToken || t.ticketCode, 144)}
+            <strong style="font-size:13px">${escHtml(t.seatLabel)}</strong>
+            <div style="font-size:11px;color:var(--text-muted)">Zona ${escHtml((t.zone || '').toUpperCase())} · <span class="ticket-code" style="font-size:10px">${escHtml(t.ticketCode)}</span></div>
+            ${stBadge}
+          </div>
+        `;
+      }).join('');
+    }
+    courtesyQrModal.classList.add('is-open');
+  }
+
+  document.getElementById('openCourtesyModalBtn').addEventListener('click', () => {
+    document.getElementById('courtesyForm').reset();
+    document.getElementById('courtesyFormErr').style.display = 'none';
+    courtesyModal.classList.add('is-open');
+    const sel = document.getElementById('cortEventSelect');
+    if (sel && sel.value) {
+      setTimeout(() => loadCourtesyEventMap(Number(sel.value)), 60);
+    }
+  });
+
+  document.getElementById('cortEventSelect').addEventListener('change', (e) => {
+    loadCourtesyEventMap(Number(e.target.value));
+  });
+
+  document.getElementById('courtesyFilterEvent').addEventListener('change', loadCourtesies);
+
+  document.getElementById('cortZoomIn').addEventListener('click', () => cortMapEngine && cortMapEngine.zoomBy(1.25));
+  document.getElementById('cortZoomOut').addEventListener('click', () => cortMapEngine && cortMapEngine.zoomBy(0.8));
+  document.getElementById('cortZoomReset').addEventListener('click', () => cortMapEngine && cortMapEngine.fitToContainer());
+  document.getElementById('cortClearSeatsBtn').addEventListener('click', () => cortMapEngine && cortMapEngine.clearSelection());
+
+  document.getElementById('cortSelectedChips').addEventListener('click', (e) => {
+    const rmSeat = e.target.closest('[data-cort-rm-seat]');
+    if (rmSeat && cortMapEngine) {
+      cortMapEngine.toggleSeat(rmSeat.dataset.cortRmSeat);
+      return;
+    }
+    const rmGen = e.target.closest('[data-cort-rm-gen]');
+    if (rmGen && cortMapEngine) {
+      cortMapEngine.adjustGeneralArea(rmGen.dataset.cortRmGen, -1);
+    }
+  });
+
+  document.getElementById('courtesyForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('courtesyFormErr');
+    errBox.style.display = 'none';
+    const eventId = Number(document.getElementById('cortEventSelect').value);
+    const submitBtn = document.getElementById('cortSubmitBtn');
+
+    if (!eventId || cortCurrentSelection.totalCount === 0) {
+      errBox.textContent = 'Selecciona al menos un asiento en el mapa antes de emitir la cortesía.';
+      errBox.style.display = 'block';
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Emitiendo cortesía...';
+    try {
+      const { order } = await api('/api/admin/courtesies', {
+        method: 'POST',
+        body: {
+          eventId,
+          recipientName: document.getElementById('cortRecipientName').value,
+          recipientEmail: document.getElementById('cortRecipientEmail').value,
+          recipientPhone: document.getElementById('cortRecipientPhone').value,
+          reason: document.getElementById('cortReason').value,
+          notes: document.getElementById('cortNotes').value,
+          seats: cortCurrentSelection.seats.map(s => ({ id: s.id })),
+          general: cortCurrentSelection.general.map(g => ({ areaId: g.area.id, qty: g.qty }))
+        }
+      });
+      courtesyModal.classList.remove('is-open');
+      openCourtesyQrModal(order);
+      loadDashboard();
+      loadCourtesies();
+    } catch (ex) {
+      errBox.textContent = ex.message;
+      errBox.style.display = 'block';
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Emitir Cortesía y Generar QR';
+    }
+  });
+
+  document.getElementById('courtesiesTbody').addEventListener('click', async (e) => {
+    const qrBtn = e.target.closest('[data-cort-qr]');
+    if (qrBtn) {
+      const found = courtesiesCache.find(x => x.id === Number(qrBtn.dataset.cortQr));
+      if (found) openCourtesyQrModal(found);
+      return;
+    }
+    const waBtn = e.target.closest('[data-cort-wa]');
+    if (waBtn) {
+      waBtn.disabled = true;
+      waBtn.textContent = 'Enviando...';
+      try {
+        const res = await api(`/api/admin/orders/${waBtn.dataset.cortWa}/resend-whatsapp`, { method: 'POST', body: {} });
+        alert(`Cortesía QR enviada por WhatsApp (${res.count} boleto(s)).`);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        waBtn.disabled = false;
+        waBtn.textContent = 'WhatsApp';
+      }
+      return;
+    }
+    const cancelBtn = e.target.closest('[data-cort-cancel]');
+    if (cancelBtn && confirm('¿Cancelar esta cortesía y liberar los asientos en el mapa?')) {
+      await api(`/api/admin/orders/${cancelBtn.dataset.cortCancel}/cancel`, { method: 'POST' });
+      loadDashboard();
+      loadCourtesies();
+    }
+  });
+
+  document.getElementById('cortQrPrintBtn').addEventListener('click', () => {
+    if (!activeQrCourtesy) return;
+    const o = activeQrCourtesy;
+    const w = window.open('', '_blank', 'width=820,height=720');
+    if (!w) { window.print(); return; }
+    const cards = (o.tickets || []).map(t => `
+      <div style="border:1px solid #d4d4d8;border-radius:12px;padding:16px;text-align:center;break-inside:avoid">
+        <div style="display:flex;justify-content:center;margin-bottom:8px">${renderQrSvg(t.qrToken || t.ticketCode, 160)}</div>
+        <div style="font-size:15px;font-weight:700">${escHtml(t.seatLabel)}</div>
+        <div style="font-size:12px;color:#52525b;margin-top:2px">Zona ${escHtml((t.zone || '').toUpperCase())} · ${escHtml(t.ticketCode)}</div>
+        <div style="margin-top:6px;display:inline-block;padding:2px 8px;border-radius:999px;background:#15803d;color:#fff;font-size:10px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase">Boleto de Cortesía</div>
+      </div>
+    `).join('');
+    w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Cortesía ${escHtml(o.code)}</title>
+      <style>body{font-family:system-ui,sans-serif;padding:28px;color:#09090b}h1{margin:0 0 4px;font-size:22px}.meta{font-size:13px;color:#52525b;margin-bottom:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}</style>
+      </head><body>
+      <h1>Vazsquez Producciones — Cortesía ${escHtml(o.code)}</h1>
+      <div class="meta"><strong>${escHtml(o.eventTitle)}</strong> · ${escHtml(formatDateES(o.eventDate))} ${escHtml(o.eventTime || '')} hrs · ${escHtml(o.venueName)}<br>
+      Invitado: <strong>${escHtml(o.recipientName || o.buyerName)}</strong> · Motivo: ${escHtml(o.reason || 'Cortesía')}</div>
+      <div class="grid">${cards}</div>
+      <script>window.onload=function(){window.print();}</script>
+      </body></html>`);
+    w.document.close();
   });
 
   // === FINANCES MODULE ===

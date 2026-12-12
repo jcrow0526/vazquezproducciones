@@ -82,6 +82,8 @@
 
     <div class="admin-tabs">
       <button type="button" class="btn btn-primary btn-sm" data-adm-tab="events">Eventos y Precios</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="daily">Ventas por Día</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="courtesies">Cortesías</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="finances">Finanzas</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="orders">Ventas / Órdenes</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="users">Usuarios y Roles</button>
@@ -104,6 +106,122 @@
             </tr>
           </thead>
           <tbody id="eventsTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab: Daily Sales -->
+    <section id="tabDaily" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="dailyEventFilter" class="select" style="width:auto;min-width:220px;padding:7px 11px;font-size:12px">
+            <option value="0">Todos los eventos</option>
+          </select>
+          <div style="display:flex;gap:6px;flex-wrap:wrap" id="dailyRangePills">
+            <button type="button" class="btn btn-ghost btn-sm" data-daily-range="14">14 días</button>
+            <button type="button" class="btn btn-primary btn-sm" data-daily-range="30">30 días</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-daily-range="90">90 días</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-daily-range="all">Todo</button>
+          </div>
+        </div>
+        <a id="dailyExportCsvBtn" href="/api/admin/sales/daily/export.csv?days=30" class="btn btn-outline btn-sm">Exportar CSV</a>
+      </div>
+
+      <div class="kpi-grid" style="margin-top:0">
+        <div class="kpi-card">
+          <div class="kpi-label">Boletos Pagados</div>
+          <div class="kpi-value" id="dailyKpiPaid">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Boletos de Cortesía</div>
+          <div class="kpi-value" id="dailyKpiCort">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Ingresos del Periodo</div>
+          <div class="kpi-value" id="dailyKpiRev">$0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Promedio / Día Activo</div>
+          <div class="kpi-value" id="dailyKpiAvg">0</div>
+        </div>
+      </div>
+
+      <div class="daily-chart-card">
+        <div class="daily-chart-head">
+          <div>
+            <h2 style="font-family:var(--font-serif);font-size:24px;line-height:1.1">Boletos Vendidos por Día</h2>
+            <p id="dailyBestDayText" style="font-size:11.5px;color:var(--text-muted);margin-top:3px"></p>
+          </div>
+          <div class="daily-chart-legend">
+            <span><span class="daily-legend-dot" style="background:var(--text)"></span>Pagados</span>
+            <span><span class="daily-legend-dot" style="background:#16a34a"></span>Cortesías</span>
+          </div>
+        </div>
+        <div id="dailyChartBox" class="daily-chart-scroll"></div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Órdenes</th>
+              <th>Boletos Pagados</th>
+              <th>Cortesías</th>
+              <th>Total Boletos</th>
+              <th>Ingresos del Día</th>
+            </tr>
+          </thead>
+          <tbody id="dailyTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab: Courtesies -->
+    <section id="tabCourtesies" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="courtesyFilterEvent" class="select" style="width:auto;min-width:220px;padding:7px 11px;font-size:12px">
+            <option value="0">Todos los eventos</option>
+          </select>
+        </div>
+        <button type="button" id="openCourtesyModalBtn" class="btn btn-primary btn-sm">+ Emitir Cortesía</button>
+      </div>
+
+      <div class="kpi-grid" style="margin-top:0">
+        <div class="kpi-card">
+          <div class="kpi-label">Órdenes de Cortesía</div>
+          <div class="kpi-value" id="cortKpiOrders">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Boletos Emitidos</div>
+          <div class="kpi-value" id="cortKpiTotal">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Vigentes por Entrar</div>
+          <div class="kpi-value" id="cortKpiActive">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Escaneados en Puerta</div>
+          <div class="kpi-value" id="cortKpiChecked">0</div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Evento</th>
+              <th>Invitado / Contacto</th>
+              <th>Lugares</th>
+              <th>Motivo</th>
+              <th>Emitido por</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="courtesiesTbody"></tbody>
         </table>
       </div>
     </section>
@@ -470,6 +588,129 @@
     </div>
   </div>
 
+  <!-- Issue Courtesy Ticket Modal -->
+  <div id="courtesyModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card xl">
+      <div class="modal-head">
+        <div>
+          <h2>Emitir Boletos de Cortesía ($0)</h2>
+          <p style="font-size:12px;color:var(--text-muted)">Selecciona los asientos exactos en el mapa. Se bloquean en tiempo real y generan códigos QR válidos en puerta.</p>
+        </div>
+        <button type="button" class="close-x" data-close-modal="courtesyModal">&times;</button>
+      </div>
+      <div id="courtesyFormErr" class="alert-err" style="margin-bottom:12px"></div>
+      <div class="courtesy-modal-grid">
+        <div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="cortEventSelect">Evento / Función</label>
+            <select id="cortEventSelect" class="select"></select>
+          </div>
+          <div class="courtesy-map-wrap">
+            <div id="courtesyMapContainer" class="courtesy-map-stage"></div>
+            <div class="courtesy-zoom-bar">
+              <button type="button" id="cortZoomIn" class="courtesy-zoom-btn" title="Acercar">+</button>
+              <button type="button" id="cortZoomOut" class="courtesy-zoom-btn" title="Alejar">−</button>
+              <button type="button" id="cortZoomReset" class="courtesy-zoom-btn" title="Ajustar vista" style="font-size:13px">⟲</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;font-size:11px;color:var(--text-muted)">
+            <span id="cortMapHint">Haz clic en los asientos disponibles (máx. 30 por cortesía)</span>
+            <button type="button" id="cortClearSeatsBtn" class="btn btn-ghost btn-sm" style="padding:4px 9px;font-size:10px">Limpiar</button>
+          </div>
+        </div>
+
+        <form id="courtesyForm" class="form-grid">
+          <div class="field">
+            <label>Lugares seleccionados (<span id="cortSelCount">0</span>)</label>
+            <div id="cortSelectedChips" class="courtesy-chips">
+              <span style="font-size:11.5px;color:var(--text-muted)">Toca asientos en el mapa de la izquierda...</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="cortRecipientName">Nombre del invitado / beneficiario *</label>
+            <input id="cortRecipientName" class="input" type="text" required placeholder="Ej. Ana López (Prensa)">
+          </div>
+
+          <div class="form-row-2">
+            <div class="field">
+              <label for="cortRecipientEmail">Correo (opcional)</label>
+              <input id="cortRecipientEmail" class="input" type="email" placeholder="invitado@correo.com">
+            </div>
+            <div class="field">
+              <label for="cortRecipientPhone">WhatsApp (opcional)</label>
+              <input id="cortRecipientPhone" class="input" type="tel" placeholder="Ej. 55 1234 5678">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="cortReason">Motivo de la cortesía</label>
+            <select id="cortReason" class="select">
+              <option value="Invitado VIP">Invitado VIP</option>
+              <option value="Prensa / Medios">Prensa / Medios</option>
+              <option value="Patrocinador">Patrocinador</option>
+              <option value="Producción / Elenco">Producción / Elenco</option>
+              <option value="Promoción / Rifa">Promoción / Rifa</option>
+              <option value="Otro">Otro</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="cortNotes">Notas / Referencia (opcional)</label>
+            <input id="cortNotes" class="input" type="text" placeholder="Ej. Autorizado por dirección, intercambio radio...">
+          </div>
+
+          <div style="padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-size:11.5px;color:var(--text-muted)">
+            Costo: <strong style="color:var(--text)">$0 MXN (Cortesía)</strong> · Quedará registrado bajo tu usuario administrador.
+          </div>
+
+          <button type="submit" id="cortSubmitBtn" class="btn btn-primary" style="width:100%" disabled>Emitir Cortesía y Generar QR</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Courtesy QR Viewer Modal -->
+  <div id="courtesyQrModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="cortQrTitle">Boletos de Cortesía QR</h2>
+          <p id="cortQrSub" style="font-size:12px;color:var(--text-muted)"></p>
+        </div>
+        <button type="button" class="close-x" data-close-modal="courtesyQrModal">&times;</button>
+      </div>
+      <div id="cortQrMeta" style="padding:12px 14px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-size:12px;line-height:1.6"></div>
+      <div id="cortQrGrid" class="qr-tickets-grid"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
+        <button type="button" id="cortQrPrintBtn" class="btn btn-outline btn-sm">Imprimir / Guardar PDF</button>
+        <button type="button" class="btn btn-primary btn-sm" data-close-modal="courtesyQrModal">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Todos los 19 teatros + QR + SeatMapEngine (para emitir cortesías visualmente) -->
+  <script src="js/venues/tejolote.js"></script>
+  <script src="js/venues/calderon.js"></script>
+  <script src="js/venues/fray-bartolome.js"></script>
+  <script src="js/venues/aguascalientes.js"></script>
+  <script src="js/venues/morelos-imss.js"></script>
+  <script src="js/venues/clavijero.js"></script>
+  <script src="js/venues/carmelita.js"></script>
+  <script src="js/venues/san-nicolas.js"></script>
+  <script src="js/venues/chaplin.js"></script>
+  <script src="js/venues/slp.js"></script>
+  <script src="js/venues/mexicali.js"></script>
+  <script src="js/venues/tijuana.js"></script>
+  <script src="js/venues/tepic.js"></script>
+  <script src="js/venues/stella-inda.js"></script>
+  <script src="js/venues/saltillo.js"></script>
+  <script src="js/venues/tlaxcala.js"></script>
+  <script src="js/venues/orizaba.js"></script>
+  <script src="js/venues/melpomene.js"></script>
+  <script src="js/venues/lizalde.js"></script>
+  <script src="js/vendor/qrcode.min.js"></script>
+  <script src="js/seatmap-engine.js"></script>
   <script src="js/api.js"></script>
   <script src="js/admin.js"></script>
 </body>
