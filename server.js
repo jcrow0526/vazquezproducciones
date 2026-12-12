@@ -285,14 +285,15 @@ async function handleApi(req, res, urlObj) {
   // === PUBLIC EVENTS ===
   if (pathname === '/api/events' && method === 'GET') {
     const includeAll = urlObj.searchParams.get('all') === '1' && currentUser && currentUser.role === 'admin';
+    const todayIso = new Date().toISOString().slice(0, 10);
     const sql = `
       SELECT e.*,
         COALESCE((SELECT SUM(o.ticket_count) FROM orders o WHERE o.event_id = e.id AND o.status = 'confirmed'), 0) AS sold_tickets
       FROM events e
-      ${includeAll ? '' : "WHERE e.status IN ('published', 'sold_out')"}
+      ${includeAll ? '' : "WHERE e.status IN ('published', 'sold_out') AND e.event_date >= ?"}
       ORDER BY e.featured DESC, e.event_date ASC, e.event_time ASC
     `;
-    const rows = db.prepare(sql).all();
+    const rows = includeAll ? db.prepare(sql).all() : db.prepare(sql).all(todayIso);
     return sendJson(res, 200, { events: rows.map(formatEventRow) });
   }
 
