@@ -100,7 +100,12 @@
               <div>${escHtml(ev.venueName)}</div>
               <div>${escHtml(ev.city)}</div>
             </div>
-            ${ev.description ? `<p class="event-desc">${escHtml(ev.description)}</p>` : ''}
+            ${ev.description ? `
+              <div class="event-desc-wrap" role="button" tabindex="0" aria-expanded="false" title="Toca para leer la descripción completa">
+                <p class="event-desc">${escHtml(ev.description)}</p>
+                <span class="event-desc-toggle">Leer más ▾</span>
+              </div>
+            ` : ''}
             <div class="event-footer">
               <div class="price-from">
                 <span>Desde</span>
@@ -108,7 +113,7 @@
               </div>
               ${isSoldOut
                 ? '<button class="btn btn-ghost" disabled>Agotado</button>'
-                : `<a href="evento.html?id=${ev.id}" class="btn btn-primary">Elegir Asientos</a>`}
+                : `<a href="evento.html?id=${ev.id}" class="btn btn-primary">Comprar Boletos</a>`}
             </div>
           </div>
         </article>
@@ -232,6 +237,30 @@
     } catch (err) {
       authErr.textContent = err.message;
       authErr.style.display = 'block';
+    }
+  });
+
+  // Expand/collapse event description on click/tap (keeps "Comprar Boletos" button right below)
+  function toggleCardDesc(wrap) {
+    const expanded = wrap.classList.toggle('is-expanded');
+    wrap.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    const lbl = wrap.querySelector('.event-desc-toggle');
+    if (lbl) lbl.textContent = expanded ? 'Ver menos ▴' : 'Leer más ▾';
+  }
+
+  grid.addEventListener('click', (e) => {
+    if (e.target.closest('a, button')) return;
+    const wrap = e.target.closest('.event-desc-wrap') || e.target.closest('.event-card')?.querySelector('.event-desc-wrap');
+    if (wrap) toggleCardDesc(wrap);
+  });
+
+  grid.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const wrap = e.target.closest('.event-desc-wrap');
+      if (wrap) {
+        e.preventDefault();
+        toggleCardDesc(wrap);
+      }
     }
   });
 
