@@ -11,18 +11,15 @@ function getBaseUrl(mode) {
   return mode === 'production' ? 'https://ecartpay.com' : 'https://sandbox.ecartpay.com';
 }
 
-function getConfig(db) {
-  const rows = db.prepare("SELECT key, value FROM settings WHERE key LIKE 'ecartpay_%' OR key = 'app_base_url'").all();
-  const map = {};
-  rows.forEach(r => { map[r.key] = r.value; });
-
-  const publicKey = process.env.ECARTPAY_PUBLIC_KEY || map.ecartpay_public_key || '';
-  const privateKey = process.env.ECARTPAY_PRIVATE_KEY || map.ecartpay_private_key || '';
-  const mode = (process.env.ECARTPAY_MODE || map.ecartpay_mode || 'sandbox') === 'production' ? 'production' : 'sandbox';
-  const webhookSecret = process.env.ECARTPAY_WEBHOOK_SECRET || map.ecartpay_webhook_secret || '';
-  const enabled = (map.ecartpay_enabled === '1' || Boolean(process.env.ECARTPAY_PUBLIC_KEY && process.env.ECARTPAY_PRIVATE_KEY))
-    && Boolean(publicKey && privateKey);
-  const appBaseUrl = (process.env.APP_BASE_URL || map.app_base_url || '').replace(/\/+$/, '');
+function getConfig() {
+  const publicKey = (process.env.ECARTPAY_PUBLIC_KEY || '').trim();
+  const privateKey = (process.env.ECARTPAY_PRIVATE_KEY || '').trim();
+  const mode = (process.env.ECARTPAY_MODE || 'sandbox').trim().toLowerCase() === 'production' ? 'production' : 'sandbox';
+  const webhookSecret = (process.env.ECARTPAY_WEBHOOK_SECRET || '').trim();
+  const explicitlyDisabled = String(process.env.ECARTPAY_ENABLED || '').toLowerCase() === 'false';
+  const configured = Boolean(publicKey && privateKey);
+  const enabled = configured && !explicitlyDisabled;
+  const appBaseUrl = (process.env.APP_BASE_URL || '').trim().replace(/\/+$/, '');
 
   return {
     publicKey,
@@ -30,7 +27,7 @@ function getConfig(db) {
     mode,
     webhookSecret,
     enabled,
-    configured: Boolean(publicKey && privateKey),
+    configured,
     appBaseUrl,
     baseUrl: getBaseUrl(mode)
   };

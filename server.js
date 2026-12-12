@@ -876,52 +876,6 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 403, { error: 'Acceso restringido a administradores.' });
     }
 
-    if (pathname === '/api/admin/payments/ecartpay' && method === 'GET') {
-      const cfg = ecartpay.getConfig(db);
-      const origin = getRequestOrigin(req, cfg.appBaseUrl);
-      return sendJson(res, 200, {
-        enabled: cfg.enabled,
-        configured: cfg.configured,
-        mode: cfg.mode,
-        publicKey: cfg.publicKey,
-        hasPrivateKey: Boolean(cfg.privateKey),
-        hasWebhookSecret: Boolean(cfg.webhookSecret),
-        appBaseUrl: cfg.appBaseUrl,
-        webhookUrl: `${origin}/api/webhooks/ecartpay`,
-        usingEnvVars: Boolean(process.env.ECARTPAY_PUBLIC_KEY && process.env.ECARTPAY_PRIVATE_KEY)
-      });
-    }
-
-    if (pathname === '/api/admin/payments/ecartpay' && method === 'PUT') {
-      const b = await readBody(req);
-      if (b.posterUrl && !isValidPosterUrl(String(b.posterUrl).trim())) {
-        return sendJson(res, 400, { error: 'URL de portada no permitida.' });
-      }
-      const upsert = db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')");
-      if (b.mode !== undefined) upsert.run('ecartpay_mode', b.mode === 'production' ? 'production' : 'sandbox');
-      if (b.publicKey !== undefined) upsert.run('ecartpay_public_key', String(b.publicKey).trim());
-      if (b.privateKey !== undefined && String(b.privateKey).trim() !== '') {
-        upsert.run('ecartpay_private_key', String(b.privateKey).trim());
-      }
-      if (b.webhookSecret !== undefined && String(b.webhookSecret).trim() !== '') {
-        upsert.run('ecartpay_webhook_secret', String(b.webhookSecret).trim());
-      }
-      if (b.enabled !== undefined) upsert.run('ecartpay_enabled', b.enabled ? '1' : '0');
-      if (b.appBaseUrl !== undefined) upsert.run('app_base_url', String(b.appBaseUrl).trim());
-      const cfg = ecartpay.getConfig(db);
-      return sendJson(res, 200, { ok: true, enabled: cfg.enabled, configured: cfg.configured, mode: cfg.mode });
-    }
-
-    if (pathname === '/api/admin/payments/ecartpay/test' && method === 'POST') {
-      const cfg = ecartpay.getConfig(db);
-      try {
-        await ecartpay.getAuthToken(cfg, true);
-        return sendJson(res, 200, { ok: true, message: `Conexión exitosa con eCartPay (${cfg.mode === 'production' ? 'Producción' : 'Sandbox'}).` });
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message });
-      }
-    }
-
     // === ADMIN FINANCES (P&L BY EVENT, PAST vs CURRENT, EXPENSES & CSV EXPORT) ===
     if ((pathname === '/api/admin/finances/summary' || pathname === '/api/admin/finances/export.csv') && method === 'GET') {
       releaseExpiredPendingOrders();

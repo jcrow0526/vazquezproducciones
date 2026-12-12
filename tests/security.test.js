@@ -258,7 +258,7 @@ async function runTests() {
   assert.equal(chkLogin.status, 200);
   assert.equal(chkLogin.data.user.role, 'checker');
 
-  for (const adminPath of ['/api/admin/stats', '/api/admin/orders', '/api/admin/users', '/api/admin/payments/ecartpay']) {
+  for (const adminPath of ['/api/admin/stats', '/api/admin/orders', '/api/admin/users', '/api/admin/finances/summary']) {
     const forb = await req(adminPath, {}, chkLogin.cookie, '10.10.0.1');
     assert.equal(forb.status, 403, `Checker must get 403 on ${adminPath}, got ${forb.status}`);
   }

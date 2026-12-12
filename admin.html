@@ -85,7 +85,6 @@
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="finances">Finanzas</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="orders">Ventas / Órdenes</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="users">Usuarios y Roles</button>
-      <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="payments">Pagos (eCartPay)</button>
     </div>
 
     <!-- Tab: Events -->
@@ -196,69 +195,6 @@
           </thead>
           <tbody id="usersTbody"></tbody>
         </table>
-      </div>
-    </section>
-
-    <!-- Tab: Payments (eCartPay) -->
-    <section id="tabPayments" style="display:none">
-      <div style="max-width:680px;padding:22px;border-radius:16px;background:var(--surface);border:1px solid var(--border)">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-          <div>
-            <h2 style="font-family:var(--font-serif);font-size:26px">Conexión eCartPay</h2>
-            <p style="font-size:12px;color:var(--text-muted)">Configura tus llaves de eCartPay (Sandbox o Producción) para cobrar con tarjeta, SPEI y OXXO.</p>
-          </div>
-          <span id="epStatusBadge" class="badge" style="background:var(--surface-2);color:var(--text)">Modo Demo</span>
-        </div>
-
-        <div id="epMsg" class="alert-ok" style="display:none;margin-bottom:12px"></div>
-        <div id="epErr" class="alert-err" style="margin-bottom:12px"></div>
-
-        <form id="epForm" class="form-grid">
-          <div class="form-row-2">
-            <div class="field">
-              <label for="epMode">Entorno</label>
-              <select id="epMode" class="select">
-                <option value="sandbox">Sandbox (Pruebas)</option>
-                <option value="production">Producción (Cobros reales)</option>
-              </select>
-            </div>
-            <div class="field" style="display:flex;align-items:center;gap:8px;padding-top:22px">
-              <input id="epEnabled" type="checkbox" style="width:18px;height:18px">
-              <label for="epEnabled" style="margin:0;cursor:pointer">Activar checkout con eCartPay</label>
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="epPublicKey">Public Key (ECARTPAY_PUBLIC_KEY)</label>
-            <input id="epPublicKey" class="input" type="text" placeholder="pk_...">
-          </div>
-
-          <div class="form-row-2">
-            <div class="field">
-              <label for="epPrivateKey">Private Key (ECARTPAY_PRIVATE_KEY)</label>
-              <input id="epPrivateKey" class="input" type="password" placeholder="Dejar vacío para conservar la actual">
-            </div>
-            <div class="field">
-              <label for="epWebhookSecret">Webhook Secret (opcional)</label>
-              <input id="epWebhookSecret" class="input" type="password" placeholder="whsec_...">
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="epBaseUrl">URL pública de tu sitio (para redirecciones y webhook)</label>
-            <input id="epBaseUrl" class="input" type="url" placeholder="https://vazquezproducciones-cartelera.ihtkcs.easypanel.host">
-          </div>
-
-          <div class="field">
-            <label>Webhook URL para pegar en tu panel de eCartPay</label>
-            <input id="epWebhookUrl" class="input" type="text" readonly>
-          </div>
-
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
-            <button type="submit" class="btn btn-primary">Guardar Configuración</button>
-            <button type="button" id="epTestBtn" class="btn btn-outline">Probar conexión eCartPay</button>
-          </div>
-        </form>
       </div>
     </section>
   </main>
