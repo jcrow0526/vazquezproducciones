@@ -17,6 +17,7 @@ const {
 } = require('./db/database');
 const ecartpay = require('./services/ecartpay');
 const { getVenue } = require('./services/venue-registry');
+const whatsapp = require('./services/whatsapp');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = __dirname;
@@ -24,6 +25,7 @@ const PENDING_HOLD_MINUTES = 15;
 
 // Release expired pending eCartPay holds every 60s
 setInterval(() => releaseExpiredPendingOrders(), 60 * 1000).unref();
+whatsapp.initIfSaved();
 
 // Sliding-window in-memory rate limiter
 const rateBuckets = new Map();
@@ -379,7 +381,24 @@ async function handleApi(req, res, urlObj) {
     }
 
     if (['paid', 'completed', 'approved', 'succeeded'].includes(remoteStatus)) {
+      const wasPending = orderRow.payment_status !== 'paid';
       db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed', expires_at = '' WHERE id = ?").run(orderRow.id);
+      if (wasPending && orderRow.buyer_phone) {
+        const evInfo = db.prepare('SELECT title, venue_name, event_date, event_time FROM events WHERE id = ?').get(orderRow.event_id);
+        if (evInfo) {
+          whatsapp.sendOrderTickets({
+            code: orderRow.code,
+            buyerName: orderRow.buyer_name,
+            buyerPhone: orderRow.buyer_phone,
+            eventTitle: evInfo.title,
+            venueName: evInfo.venue_name,
+            eventDate: evInfo.event_date,
+            eventTime: evInfo.event_time,
+            ticketCount: orderRow.ticket_count,
+            totalAmount: orderRow.total_amount
+          }, getTicketsByOrderId(orderRow.id)).catch(() => {});
+        }
+      }
     } else if (['cancelled', 'canceled', 'failed', 'expired', 'refunded'].includes(remoteStatus)) {
       db.exec('BEGIN IMMEDIATE');
       db.prepare("UPDATE orders SET payment_status = 'failed', status = 'cancelled' WHERE id = ?").run(orderRow.id);
@@ -590,25 +609,33 @@ async function handleApi(req, res, urlObj) {
       }
     }
 
+    const createdOrderObj = {
+      id: orderId,
+      code,
+      eventId,
+      eventTitle: eventRow.title,
+      venueName: eventRow.venue_name,
+      eventDate: eventRow.event_date,
+      eventTime: eventRow.event_time,
+      buyerName,
+      buyerEmail,
+      buyerPhone,
+      seats: verifiedSeats,
+      general: verifiedGeneral,
+      tickets: createdTickets,
+      ticketCount,
+      totalAmount,
+      paymentProvider: payment.provider,
+      paymentStatus: payment.status
+    };
+
+    // Automatically deliver QR tickets via WhatsApp when paid immediately (Demo mode)
+    if (payment.status === 'paid' && buyerPhone) {
+      whatsapp.sendOrderTickets(createdOrderObj, createdTickets).catch(() => {});
+    }
+
     return sendJson(res, 201, {
-      order: {
-        id: orderId,
-        code,
-        eventId,
-        eventTitle: eventRow.title,
-        venueName: eventRow.venue_name,
-        eventDate: eventRow.event_date,
-        eventTime: eventRow.event_time,
-        buyerName,
-        buyerEmail,
-        seats: verifiedSeats,
-        general: verifiedGeneral,
-        tickets: createdTickets,
-        ticketCount,
-        totalAmount,
-        paymentProvider: payment.provider,
-        paymentStatus: payment.status
-      },
+      order: createdOrderObj,
       payment
     });
   }
@@ -875,6 +902,63 @@ async function handleApi(req, res, urlObj) {
   if (pathname.startsWith('/api/admin/')) {
     if (!currentUser || currentUser.role !== 'admin') {
       return sendJson(res, 403, { error: 'Acceso restringido a administradores.' });
+    }
+
+    // === ADMIN WHATSAPP QR BOT ===
+    if (pathname === '/api/admin/whatsapp/status' && method === 'GET') {
+      return sendJson(res, 200, whatsapp.getStatus());
+    }
+
+    if (pathname === '/api/admin/whatsapp/connect' && method === 'POST') {
+      const st = await whatsapp.connect();
+      return sendJson(res, 200, st);
+    }
+
+    if (pathname === '/api/admin/whatsapp/disconnect' && method === 'POST') {
+      const st = await whatsapp.disconnect();
+      return sendJson(res, 200, st);
+    }
+
+    if (pathname === '/api/admin/whatsapp/test' && method === 'POST') {
+      const b = await readBody(req);
+      try {
+        const result = await whatsapp.sendTestMessage(b.phone);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    const resendWaMatch = pathname.match(/^\/api\/admin\/orders\/(\d+)\/resend-whatsapp$/);
+    if (resendWaMatch && method === 'POST') {
+      const orderId = Number(resendWaMatch[1]);
+      const row = db.prepare(`
+        SELECT o.*, e.title AS event_title, e.venue_name, e.event_date, e.event_time
+        FROM orders o JOIN events e ON e.id = o.event_id
+        WHERE o.id = ?
+      `).get(orderId);
+      if (!row) return sendJson(res, 404, { error: 'Orden no encontrada' });
+      if (row.status !== 'confirmed') return sendJson(res, 400, { error: 'La orden está cancelada.' });
+      const b = await readBody(req);
+      const phone = String(b.phone || row.buyer_phone || '').trim();
+      if (!phone) return sendJson(res, 400, { error: 'Esta orden no tiene teléfono de WhatsApp registrado.' });
+
+      const result = await whatsapp.sendOrderTickets({
+        code: row.code,
+        buyerName: row.buyer_name,
+        buyerPhone: phone,
+        eventTitle: row.event_title,
+        venueName: row.venue_name,
+        eventDate: row.event_date,
+        eventTime: row.event_time,
+        ticketCount: row.ticket_count,
+        totalAmount: row.total_amount
+      }, getTicketsByOrderId(row.id));
+
+      if (!result.sent) {
+        return sendJson(res, 400, { error: result.error || `No se pudo enviar (${result.reason})` });
+      }
+      return sendJson(res, 200, result);
     }
 
     // === ADMIN FINANCES (P&L BY EVENT, PAST vs CURRENT, EXPENSES & CSV EXPORT) ===

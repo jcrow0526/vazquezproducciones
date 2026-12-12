@@ -350,6 +350,16 @@ async function runTests() {
   await req(`/api/admin/finances/expenses/${newExp.data.expense.id}`, { method: 'DELETE' }, admLogin.cookie, '10.6.0.2');
   pass('20. Módulo de Finanzas protegido (403 a no-admins), validación de montos y cálculo exacto de utilidad neta');
 
+  // 21. WhatsApp QR Admin Endpoints strictly protected by RBAC
+  assert.equal((await req('/api/admin/whatsapp/status', {}, '', '10.10.0.1')).status, 403);
+  assert.equal((await req('/api/admin/whatsapp/status', {}, custLogin.cookie, '10.10.0.2')).status, 403);
+  assert.equal((await req('/api/admin/whatsapp/status', {}, chkLogin.cookie, '10.10.0.1')).status, 403);
+  assert.equal((await req('/api/admin/whatsapp/connect', { method: 'POST' }, chkLogin.cookie, '10.10.0.1')).status, 403);
+  const waAdm = await req('/api/admin/whatsapp/status', {}, admLogin.cookie, '10.6.0.2');
+  assert.equal(waAdm.status, 200);
+  assert.ok(['disconnected', 'connecting', 'qr_ready', 'connected'].includes(waAdm.data.status));
+  pass('21. Bot WhatsApp QR protegido (403 a no-admins) y estado accesible para Admin (200)');
+
   cleanupTestData();
   console.log(`\nALL ${results.length} SECURITY & ANTI-OVERSELLING TESTS PASSED!`);
 }

@@ -181,7 +181,10 @@
           <td>${o.status === 'confirmed' ? 'Confirmada' : 'Cancelada'}</td>
           <td>
             ${o.status === 'confirmed'
-              ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-order="${o.id}">Cancelar</button>`
+              ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${o.buyerPhone ? `<button type="button" class="btn btn-outline btn-sm" data-resend-wa="${o.id}" title="Reenviar boletos QR por WhatsApp">WhatsApp</button>` : ''}
+                  <button type="button" class="btn btn-danger btn-sm" data-cancel-order="${o.id}">Cancelar</button>
+                </div>`
               : '<span style="color:var(--text-muted);font-size:11px">—</span>'}
           </td>
         </tr>
@@ -261,6 +264,21 @@
   });
 
   document.getElementById('ordersTbody').addEventListener('click', async (e) => {
+    const waBtn = e.target.closest('[data-resend-wa]');
+    if (waBtn) {
+      waBtn.disabled = true;
+      waBtn.textContent = 'Enviando...';
+      try {
+        const res = await api(`/api/admin/orders/${waBtn.dataset.resendWa}/resend-whatsapp`, { method: 'POST', body: {} });
+        alert(`Boletos QR enviados por WhatsApp (${res.count} boleto(s)).`);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        waBtn.disabled = false;
+        waBtn.textContent = 'WhatsApp';
+      }
+      return;
+    }
     const btn = e.target.closest('[data-cancel-order]');
     if (btn && confirm('¿Cancelar esta orden y liberar sus asientos en el mapa?')) {
       await api(`/api/admin/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' });
@@ -358,8 +376,138 @@
       document.getElementById('tabFinances').style.display = target === 'finances' ? '' : 'none';
       document.getElementById('tabOrders').style.display = target === 'orders' ? '' : 'none';
       document.getElementById('tabUsers').style.display = target === 'users' ? '' : 'none';
+      document.getElementById('tabWhatsapp').style.display = target === 'whatsapp' ? '' : 'none';
       if (target === 'finances') loadFinances();
+      if (target === 'whatsapp') startWhatsappPolling();
+      else stopWhatsappPolling();
     });
+  });
+
+  // === WHATSAPP QR MODULE ===
+  let waPollTimer = null;
+
+  function renderWhatsappState(st) {
+    const badge = document.getElementById('waStatusBadge');
+    const qrBox = document.getElementById('waQrContainer');
+    const qrImg = document.getElementById('waQrImg');
+    const errBox = document.getElementById('waErrorBox');
+    const okBox = document.getElementById('waConnectedBox');
+    const connBtn = document.getElementById('waConnectBtn');
+    const discBtn = document.getElementById('waDisconnectBtn');
+    const logsBox = document.getElementById('waLogsList');
+
+    const labels = {
+      disconnected: 'Desconectado',
+      connecting: 'Generando QR...',
+      qr_ready: 'Escanea el QR',
+      connected: 'Conectado'
+    };
+    badge.textContent = labels[st.status] || st.status;
+    badge.style.background = st.status === 'connected' ? '#16a34a' : 'var(--surface-2)';
+    badge.style.color = st.status === 'connected' ? '#ffffff' : 'var(--text)';
+
+    if (st.lastError) {
+      errBox.textContent = st.lastError;
+      errBox.style.display = 'block';
+    } else {
+      errBox.style.display = 'none';
+    }
+
+    if (st.status === 'connected') {
+      okBox.innerHTML = `Conectado como <strong>${escHtml(st.connectedName || 'WhatsApp')}</strong> (+${escHtml(st.connectedPhone)}). Cada compra con número de WhatsApp enviará sus boletos QR automáticamente.`;
+      okBox.style.display = 'block';
+      qrBox.style.display = 'none';
+      connBtn.style.display = 'none';
+      discBtn.style.display = '';
+    } else {
+      okBox.style.display = 'none';
+      discBtn.style.display = st.status === 'disconnected' ? 'none' : '';
+      connBtn.style.display = st.status === 'disconnected' ? '' : 'none';
+      if (st.status === 'qr_ready' && st.qrDataUrl) {
+        qrImg.src = st.qrDataUrl;
+        qrBox.style.display = 'block';
+      } else {
+        qrBox.style.display = 'none';
+      }
+    }
+
+    const logs = st.logs || [];
+    if (!logs.length) {
+      logsBox.innerHTML = '<div style="padding:14px 0;color:var(--text-muted)">Sin envíos registrados todavía.</div>';
+    } else {
+      logsBox.innerHTML = logs.map(l => `
+        <div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px">
+          <div>
+            <strong>${escHtml(l.orderCode || l.type || '')}</strong> ${l.phone ? `· ${escHtml(l.phone)}` : ''}
+            <div style="color:var(--text-muted)">${escHtml(l.message || '')}</div>
+          </div>
+          <div style="text-align:right;font-size:10.5px;color:var(--text-muted);white-space:nowrap">
+            <div>${escHtml(l.status || '')}</div>
+            <div>${escHtml((l.at || '').replace('T', ' ').slice(11, 19))}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+  }
+
+  async function refreshWhatsappStatus() {
+    try {
+      const st = await api('/api/admin/whatsapp/status');
+      renderWhatsappState(st);
+    } catch (_) {}
+  }
+
+  function startWhatsappPolling() {
+    refreshWhatsappStatus();
+    if (waPollTimer) clearInterval(waPollTimer);
+    waPollTimer = setInterval(refreshWhatsappStatus, 2500);
+  }
+
+  function stopWhatsappPolling() {
+    if (waPollTimer) { clearInterval(waPollTimer); waPollTimer = null; }
+  }
+
+  document.getElementById('waConnectBtn').addEventListener('click', async () => {
+    const btn = document.getElementById('waConnectBtn');
+    btn.disabled = true;
+    btn.textContent = 'Generando QR...';
+    try {
+      const st = await api('/api/admin/whatsapp/connect', { method: 'POST' });
+      renderWhatsappState(st);
+      startWhatsappPolling();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Conectar WhatsApp (Generar QR)';
+    }
+  });
+
+  document.getElementById('waDisconnectBtn').addEventListener('click', async () => {
+    if (!confirm('¿Desconectar la sesión de WhatsApp?')) return;
+    const st = await api('/api/admin/whatsapp/disconnect', { method: 'POST' });
+    renderWhatsappState(st);
+  });
+
+  document.getElementById('waTestForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ok = document.getElementById('waTestOk');
+    const err = document.getElementById('waErrorBox');
+    ok.style.display = 'none'; err.style.display = 'none';
+    const btn = document.getElementById('waTestBtn');
+    btn.disabled = true;
+    try {
+      await api('/api/admin/whatsapp/test', {
+        method: 'POST',
+        body: { phone: document.getElementById('waTestPhone').value }
+      });
+      ok.textContent = 'Mensaje de prueba enviado correctamente.';
+      ok.style.display = 'block';
+      refreshWhatsappStatus();
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.style.display = 'block';
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // === FINANCES MODULE ===

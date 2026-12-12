@@ -85,6 +85,7 @@
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="finances">Finanzas</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="orders">Ventas / Órdenes</button>
       <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="users">Usuarios y Roles</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-adm-tab="whatsapp">WhatsApp QR</button>
     </div>
 
     <!-- Tab: Events -->
@@ -195,6 +196,52 @@
           </thead>
           <tbody id="usersTbody"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- Tab: WhatsApp QR -->
+    <section id="tabWhatsapp" style="display:none">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;align-items:start">
+        <div style="padding:22px;border-radius:16px;background:var(--surface);border:1px solid var(--border)">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+            <div>
+              <h2 style="font-family:var(--font-serif);font-size:26px">WhatsApp Automático</h2>
+              <p style="font-size:12px;color:var(--text-muted)">Vincula tu WhatsApp por QR para enviar cada boleto con su código QR al celular del comprador.</p>
+            </div>
+            <span id="waStatusBadge" class="badge" style="background:var(--surface-2);color:var(--text)">Desconectado</span>
+          </div>
+
+          <div id="waErrorBox" class="alert-err" style="margin-bottom:12px"></div>
+          <div id="waConnectedBox" class="alert-ok" style="display:none;margin-bottom:12px"></div>
+
+          <div id="waQrContainer" style="display:none;text-align:center;padding:18px;border-radius:14px;background:#ffffff;border:1px solid var(--border);margin-bottom:14px">
+            <img id="waQrImg" alt="Código QR de WhatsApp" style="width:240px;height:240px;display:block;margin:0 auto 10px">
+            <p style="font-size:12px;color:#18181b;line-height:1.5">
+              <strong>Abre WhatsApp en tu celular</strong> → Menú / Configuración → <strong>Dispositivos vinculados</strong> → <strong>Vincular un dispositivo</strong> y escanea este QR.
+            </p>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px">
+            <button type="button" id="waConnectBtn" class="btn btn-primary">Conectar WhatsApp (Generar QR)</button>
+            <button type="button" id="waDisconnectBtn" class="btn btn-danger" style="display:none">Desconectar Sesión</button>
+          </div>
+
+          <form id="waTestForm" class="form-grid" style="padding-top:14px;border-top:1px solid var(--border)">
+            <div class="field">
+              <label for="waTestPhone">Enviar mensaje de prueba (10 dígitos MX o con lada)</label>
+              <div style="display:flex;gap:8px">
+                <input id="waTestPhone" class="input" type="tel" required placeholder="Ej. 55 1234 5678">
+                <button type="submit" id="waTestBtn" class="btn btn-outline">Probar</button>
+              </div>
+            </div>
+            <div id="waTestOk" class="alert-ok" style="display:none"></div>
+          </form>
+        </div>
+
+        <div style="padding:22px;border-radius:16px;background:var(--surface);border:1px solid var(--border)">
+          <h3 style="font-family:var(--font-serif);font-size:22px;margin-bottom:10px">Actividad Reciente de Envíos</h3>
+          <div id="waLogsList" style="font-size:12px;color:var(--text-muted)">Sin envíos registrados todavía.</div>
+        </div>
       </div>
     </section>
   </main>
