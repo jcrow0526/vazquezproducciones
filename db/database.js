@@ -458,8 +458,8 @@ function seedIfEmpty() {
   const updPoster = db.prepare("UPDATE events SET poster_url = ? WHERE title = ? AND (poster_url IS NULL OR poster_url = '')");
   demoPosters.forEach(([title, url]) => updPoster.run(url, title));
 
-  // Seed realistic past events, demo customers, fictional orders (past + upcoming), tickets & expenses
-  const demoSeeded = db.prepare("SELECT value FROM settings WHERE key = 'demo_data_seeded_v2'").get();
+  // Seed high-occupancy realistic tour data (past 90-95% full, upcoming 75-85% full)
+  const demoSeeded = db.prepare("SELECT value FROM settings WHERE key = 'demo_data_seeded_v3'").get();
   if (!demoSeeded) {
     // 1. Add 3 Past Events (Oct–Nov 2026) so Admin → Finanzas → Pasados has rich history
     const hasPast = db.prepare("SELECT COUNT(*) AS c FROM events WHERE event_date < '2026-12-01'").get().c;
@@ -521,20 +521,23 @@ function seedIfEmpty() {
       );
     }
 
-    // 2. Add a few realistic demo customer accounts
+    // 2. Add realistic demo customer accounts
     const demoUsers = [
       ['Alejandro Hernández', 'alejandro.hdz@demo.mx', '55 4120 8891'],
       ['Mariana Castellanos', 'mariana.cast@demo.mx', '33 1904 5521'],
       ['Diego Ramírez', 'diego.ramirez@demo.mx', '81 2340 1190'],
-      ['Valeria Mendoza', 'valeria.mendoza@demo.mx', '229 881 4402']
+      ['Valeria Mendoza', 'valeria.mendoza@demo.mx', '229 881 4402'],
+      ['Andrea Villalobos', 'andrea.v@demo.mx', '442 390 1122'],
+      ['Carlos Esquivel', 'carlos.esq@demo.mx', '222 819 4050']
     ];
     for (const [name, email, phone] of demoUsers) {
       insertUser.run(name, email, phone, hashPassword('DemoVP2026!'), 'customer');
     }
 
-    // 3. Seed realistic orders + reserved seats + signed QR tickets across past & upcoming events
+    // 3. Upgrade old v2 light demo orders -> v3 high-occupancy tour data (atomic & fast!)
+    const wasV2 = db.prepare("SELECT value FROM settings WHERE key = 'demo_data_seeded_v2'").get();
     const existingOrders = db.prepare('SELECT COUNT(*) AS c FROM orders').get().c;
-    if (existingOrders === 0) {
+    if (existingOrders === 0 || wasV2) {
       const { getVenue } = require('../services/venue-registry');
       const allEvents = db.prepare('SELECT * FROM events ORDER BY event_date ASC').all();
       const checkerRow = db.prepare("SELECT id FROM users WHERE role = 'checker' LIMIT 1").get();
@@ -548,11 +551,27 @@ function seedIfEmpty() {
         { userId: null, name: 'Roberto Navarro', email: 'roberto.navarro@correo.mx', phone: '449 320 1188' },
         { userId: null, name: 'Fernanda Ríos', email: 'fer.rios@correo.mx', phone: '492 114 7760' },
         { userId: null, name: 'Luis Ángel Ortega', email: 'luis.ortega@correo.mx', phone: '55 6019 3340' },
-        { userId: null, name: 'Camila Delgado', email: 'camila.delgado@correo.mx', phone: '272 104 9921' }
+        { userId: null, name: 'Camila Delgado', email: 'camila.delgado@correo.mx', phone: '272 104 9921' },
+        { userId: null, name: 'Andrea Villalobos', email: 'andrea.v@demo.mx', phone: '442 390 1122' },
+        { userId: null, name: 'Carlos Esquivel', email: 'carlos.esq@demo.mx', phone: '222 819 4050' },
+        { userId: null, name: 'Paola Domínguez', email: 'paola.dom@correo.mx', phone: '55 7710 2931' },
+        { userId: null, name: 'Jorge Salgado', email: 'jorge.salgado@correo.mx', phone: '33 4401 8820' }
       ];
 
       // Seats reserved for automated security tests — never seed these!
       const testReservedSeats = new Set(['CLV-VIP-C-A-10', 'CLV-VIP-C-A-11', 'CLV-VIP-C-A-12', 'CLV-VIP-C-A-15']);
+
+      const fillRatios = {
+        orizaba: 0.94,
+        sanNicolas: 0.91,
+        stellaInda: 0.92,
+        clavijero: 0.83,
+        tejolote: 0.84,
+        calderon: 0.85,
+        aguascalientes: 0.80,
+        chaplin: 0.78,
+        frayBartolome: 0.79
+      };
 
       const insOrd = db.prepare(`
         INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, buyer_phone, seats_json, general_json, ticket_count, total_amount, status, payment_provider, payment_status, created_at)
@@ -561,111 +580,162 @@ function seedIfEmpty() {
       const insSeat = db.prepare('INSERT INTO reserved_seats (event_id, seat_id, order_id) VALUES (?, ?, ?)');
       const markUsed = db.prepare("UPDATE tickets SET status = 'checked_in', checked_in_at = ?, checked_in_by = ? WHERE order_id = ?");
 
-      let buyerIdx = 0;
-      for (const ev of allEvents) {
-        const venue = getVenue(ev.venue_key);
-        if (!venue) continue;
-        const prices = JSON.parse(ev.prices_json || '{}');
-        const isPast = ev.event_date < '2026-12-01';
-        const allSeats = Array.from(venue.seatMap.values()).filter(s => !testReservedSeats.has(s.id));
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (wasV2) {
+          db.exec('DELETE FROM tickets; DELETE FROM reserved_seats; DELETE FROM orders;');
+        }
 
-        // Past events: 8–10 orders (~35–55 seats); Upcoming events: 4–6 orders (~16–26 seats)
-        const orderSizes = isPast
-          ? [6, 5, 6, 4, 6, 5, 4, 6, 5]
-          : [4, 3, 5, 4, 3];
+        let buyerIdx = 0;
+        let rng = 20261211;
+        const nextRand = () => { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294967296; };
 
-        let cursor = 0;
-        for (let oi = 0; oi < orderSizes.length; oi++) {
-          const batchSize = orderSizes[oi];
-          const picked = allSeats.slice(cursor, cursor + batchSize);
-          cursor += batchSize + 2; // leave natural gaps between groups on the map!
-          if (!picked.length) break;
+        for (const ev of allEvents) {
+          const venue = getVenue(ev.venue_key);
+          if (!venue) continue;
+          const prices = JSON.parse(ev.prices_json || '{}');
+          const isPast = ev.event_date < '2026-12-01';
+          const ratio = fillRatios[ev.venue_key] || (isPast ? 0.92 : 0.80);
 
-          const buyer = buyersPool[buyerIdx % buyersPool.length];
-          buyerIdx++;
+          // Select seats organically across all zones while leaving ~15-22% natural pockets open
+          const candidates = Array.from(venue.seatMap.values()).filter(s => !testReservedSeats.has(s.id));
+          const targetCount = Math.floor(candidates.length * ratio);
 
-          let total = 0;
-          for (const s of picked) total += Number(prices[s.zone] || 0);
-          // For Clavijero upcoming, also add a couple of Galería Der. general tickets (keep Galería Izq. untouched for security tests)
-          const genArr = [];
-          if (ev.venue_key === 'clavijero' && oi < 2 && venue.generalMap.has('clv-galeria-der')) {
-            const gArea = venue.generalMap.get('clv-galeria-der');
-            genArr.push({ areaId: gArea.id, label: gArea.label, zone: gArea.zone, qty: 2 });
-            total += Number(prices[gArea.zone] || 0) * 2;
+          // Group candidates into chunks of 2..6 seats and pick organically until targetCount
+          const chosen = [];
+          let idx = 0;
+          while (idx < candidates.length && chosen.length < targetCount) {
+            const grp = 2 + Math.floor(nextRand() * 5); // 2 to 6 seats
+            if (nextRand() < ratio + 0.08) {
+              const slice = candidates.slice(idx, idx + grp);
+              chosen.push(...slice);
+              idx += grp;
+            } else {
+              idx += Math.min(grp, 3); // leave a natural available pocket of 2-3 seats
+            }
+          }
+          // Top-up if slightly below target
+          if (chosen.length < targetCount) {
+            const chosenSet = new Set(chosen.map(s => s.id));
+            for (const s of candidates) {
+              if (chosen.length >= targetCount) break;
+              if (!chosenSet.has(s.id)) { chosen.push(s); chosenSet.add(s.id); }
+            }
           }
 
-          const tktCount = picked.length + genArr.reduce((a, g) => a + g.qty, 0);
-          const code = 'VP-2026-' + crypto.randomBytes(5).toString('hex').toUpperCase();
-          const createdAt = isPast ? `${ev.event_date} 14:20:00` : `2026-12-0${(oi % 8) + 1} 18:15:00`;
+          // Split chosen seats into realistic orders of 4 to 10 tickets
+          let pos = 0;
+          let ordNum = 0;
+          while (pos < chosen.length) {
+            const batchSize = Math.min(4 + Math.floor(nextRand() * 7), chosen.length - pos);
+            const picked = chosen.slice(pos, pos + batchSize);
+            pos += batchSize;
+            ordNum++;
 
-          const ordInfo = insOrd.run(
-            code, buyer.userId, ev.id, buyer.name, buyer.email, buyer.phone,
-            JSON.stringify(picked), JSON.stringify(genArr), tktCount, total, createdAt
-          );
-          const orderId = Number(ordInfo.lastInsertRowid);
-          for (const s of picked) insSeat.run(ev.id, s.id, orderId);
-          createTicketsForOrder(orderId, ev.id, picked, genArr);
+            // Give cliente@ejemplo.com exactly 2 orders (1 upcoming + 1 past) so "Mis Boletos" is clean & scannable
+            const buyer = (ordNum === 1 && (ev.venue_key === 'clavijero' || ev.venue_key === 'orizaba'))
+              ? buyersPool[0]
+              : buyersPool[1 + (buyerIdx++ % (buyersPool.length - 1))];
 
-          if (isPast && oi < orderSizes.length - 1) {
-            markUsed.run(`${ev.event_date}T19:45:00.000Z`, checkerRow ? checkerRow.id : null, orderId);
+            let total = 0;
+            for (const s of picked) total += Number(prices[s.zone] || 0);
+
+            // For Clavijero upcoming, sell 80 of 92 Galería Der. spots across early orders (keep Galería Izq. untouched for security tests)
+            const genArr = [];
+            if (ev.venue_key === 'clavijero' && ordNum <= 10 && venue.generalMap.has('clv-galeria-der')) {
+              const gArea = venue.generalMap.get('clv-galeria-der');
+              genArr.push({ areaId: gArea.id, label: gArea.label, zone: gArea.zone, qty: 8 });
+              total += Number(prices[gArea.zone] || 0) * 8;
+            }
+
+            const tktCount = picked.length + genArr.reduce((a, g) => a + g.qty, 0);
+            const code = 'VP-2026-' + crypto.randomBytes(5).toString('hex').toUpperCase();
+            const dayPad = String(1 + (ordNum % 10)).padStart(2, '0');
+            const createdAt = isPast ? `${ev.event_date} 14:20:00` : `2026-12-${dayPad} 18:15:00`;
+
+            const ordInfo = insOrd.run(
+              code, buyer.userId, ev.id, buyer.name, buyer.email, buyer.phone,
+              JSON.stringify(picked), JSON.stringify(genArr), tktCount, total, createdAt
+            );
+            const orderId = Number(ordInfo.lastInsertRowid);
+            for (const s of picked) insSeat.run(ev.id, s.id, orderId);
+            createTicketsForOrder(orderId, ev.id, picked, genArr);
+
+            if (isPast && ordNum % 15 !== 0) {
+              markUsed.run(`${ev.event_date}T19:45:00.000Z`, checkerRow ? checkerRow.id : null, orderId);
+            }
           }
         }
-      }
-    }
 
-    // 4. Seed realistic expenses across both past & upcoming events so Finanzas P&L looks complete
-    const existingExp = db.prepare('SELECT COUNT(*) AS c FROM event_expenses').get().c;
-    if (existingExp <= 3) {
-      db.prepare('DELETE FROM event_expenses').run();
-      const insExp = db.prepare('INSERT INTO event_expenses (event_id, category, concept, amount, expense_date, notes) VALUES (?, ?, ?, ?, ?, ?)');
-      const eventsAll = db.prepare('SELECT id, title, event_date FROM events').all();
-      const expPresets = {
-        'Gala de Ópera Mexicana': [
-          ['Publicidad', 'Meta Ads + Cartelería Orizaba', 4200, 'Campaña 3 semanas'],
-          ['Renta de Teatro', 'Renta Teatro Ignacio de la Llave', 9500, 'Liquidado'],
-          ['Producción / Audio', 'Sonorización e iluminación', 3800, 'Proveedor local']
-        ],
-        'Noche de Stand-Up Monterrey': [
-          ['Publicidad', 'Instagram Reels + TikTok Ads NL', 5400, 'Segmentación Monterrey'],
-          ['Renta de Teatro', 'Renta Teatro San Nicolás', 10500, 'Contrato #204'],
-          ['Viáticos / Transporte', 'Vuelos y hotel talento', 4600, '2 noches']
-        ],
-        'Velada Bohemia Morelia': [
-          ['Publicidad', 'Facebook Ads Michoacán', 3100, 'Campaña conversión'],
-          ['Renta de Teatro', 'Renta Teatro Stella Inda', 7800, 'Sala principal'],
-          ['Talento / Elenco', 'Honorarios trío y pianista', 6500, 'Liquidado']
-        ],
-        'Noche de Gala Sinfónica': [
-          ['Publicidad', 'Campaña Meta Ads Veracruz', 4800, 'Pauta activa'],
-          ['Renta de Teatro', 'Anticipo Teatro Fco. Clavijero', 8500, '50% anticipo']
-        ],
-        'El Fantasma del Escenario': [
-          ['Publicidad', 'Meta Ads Edo. Méx. + Volantes', 5200, 'Preventa'],
-          ['Producción / Audio', 'Escenografía y luces', 6400, 'Anticipo proveedor']
-        ],
-        'Monólogos de Medianoche': [
-          ['Publicidad', 'Pauta digital Zacatecas', 2900, 'Campaña lanzamiento'],
-          ['Renta de Teatro', 'Apartado Teatro Calderón', 5500, 'Anticipo']
-        ],
-        'Tributo Acústico Íntimo': [
-          ['Publicidad', 'Instagram Ads Aguascalientes', 2400, 'Pauta activa']
-        ],
-        'Risas sin Filtro': [
-          ['Publicidad', 'Campaña GDL Comedia', 3200, 'Meta + Google Ads']
-        ],
-        'Cuentos Mágicos en Escena': [
-          ['Publicidad', 'Pauta familiar Cuautitlán', 2100, 'Facebook Ads']
-        ]
-      };
-      for (const ev of eventsAll) {
-        const list = expPresets[ev.title] || [];
-        for (const [cat, concept, amount, notes] of list) {
-          insExp.run(ev.id, cat, concept, amount, ev.event_date, notes);
+        // 4. Realistic scaled tour expenses matching near-sold-out revenue
+        db.exec('DELETE FROM event_expenses');
+        const insExp = db.prepare('INSERT INTO event_expenses (event_id, category, concept, amount, expense_date, notes) VALUES (?, ?, ?, ?, ?, ?)');
+        const eventsAll = db.prepare('SELECT id, title, event_date FROM events').all();
+        const expPresets = {
+          'Gala de Ópera Mexicana': [
+            ['Publicidad', 'Meta Ads + Espectaculares Orizaba', 22500, 'Campaña completa 4 semanas'],
+            ['Renta de Teatro', 'Renta Teatro Ignacio de la Llave', 38000, 'Liquidado'],
+            ['Producción / Audio', 'Sonorización orquestal e iluminación', 24000, 'Proveedor local'],
+            ['Talento / Elenco', 'Honorarios sopranos y orquesta', 45000, 'Contrato cerrado']
+          ],
+          'Noche de Stand-Up Monterrey': [
+            ['Publicidad', 'Instagram Reels + TikTok + Radio NL', 36000, 'Segmentación Monterrey'],
+            ['Renta de Teatro', 'Renta Teatro San Nicolás (814 pax)', 52000, 'Contrato #204'],
+            ['Talento / Elenco', 'Caché comediantes invitados', 78000, 'Liquidado'],
+            ['Viáticos / Transporte', 'Vuelos, hotel y traslados', 19500, 'Equipo de gira']
+          ],
+          'Velada Bohemia Morelia': [
+            ['Publicidad', 'Facebook & Instagram Ads Michoacán', 21000, 'Campaña conversión'],
+            ['Renta de Teatro', 'Renta Teatro Stella Inda', 34000, 'Sala principal'],
+            ['Talento / Elenco', 'Honorarios trío y pianista', 42000, 'Liquidado'],
+            ['Producción / Audio', 'Audio acústico y velas LED', 16500, 'Montaje completo']
+          ],
+          'Noche de Gala Sinfónica': [
+            ['Publicidad', 'Campaña Meta Ads Veracruz + Prensa', 28000, 'Pauta activa'],
+            ['Renta de Teatro', 'Teatro Fco. Clavijero', 42000, 'Anticipo + sala'],
+            ['Talento / Elenco', 'Orquesta Filarmónica Invitada', 62000, 'Anticipo 60%']
+          ],
+          'El Fantasma del Escenario': [
+            ['Publicidad', 'Meta Ads Edo. Méx. + Pantallas', 48000, 'Campaña masiva'],
+            ['Renta de Teatro', 'Auditorio Tejolote (1,314 pax)', 75000, 'Apartado recinto'],
+            ['Producción / Audio', 'Escenografía musical, luces y audio', 85000, 'Gran formato'],
+            ['Talento / Elenco', 'Compañía teatral (25 artistas)', 115000, 'Nómina gira']
+          ],
+          'Monólogos de Medianoche': [
+            ['Publicidad', 'Pauta digital Zacatecas', 19500, 'Campaña activa'],
+            ['Renta de Teatro', 'Teatro Fernando Calderón', 36000, 'Liquidado'],
+            ['Viáticos / Transporte', 'Traslados y hospedaje elenco', 18000, 'Gira centro']
+          ],
+          'Tributo Acústico Íntimo': [
+            ['Publicidad', 'Instagram & Google Ads Aguascalientes', 18500, 'Pauta activa'],
+            ['Renta de Teatro', 'Teatro IMSS Aguascalientes', 29000, 'Confirmado'],
+            ['Producción / Audio', 'Piano de cola e iluminación cálida', 22000, 'Renta equipo']
+          ],
+          'Risas sin Filtro': [
+            ['Publicidad', 'Campaña GDL Comedia (Meta + TikTok)', 26000, 'Pauta activa'],
+            ['Renta de Teatro', 'Teatro Charles Chaplin', 38000, 'Confirmado'],
+            ['Talento / Elenco', 'Anticipo talento principal', 44000, 'Contrato firmado']
+          ],
+          'Cuentos Mágicos en Escena': [
+            ['Publicidad', 'Pauta familiar Edo. Méx.', 14500, 'Facebook Ads'],
+            ['Renta de Teatro', 'Teatro Fray Bartolomé', 24000, 'Confirmado'],
+            ['Producción / Audio', 'Vestuario y utilería infantil', 19000, 'Producción']
+          ]
+        };
+        for (const ev of eventsAll) {
+          const list = expPresets[ev.title] || [];
+          for (const [cat, concept, amount, notes] of list) {
+            insExp.run(ev.id, cat, concept, amount, ev.event_date, notes);
+          }
         }
+
+        db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('demo_data_seeded_v3', '1')").run();
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        console.error('[Demo seed v3 error]', err);
       }
     }
-
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('demo_data_seeded_v2', '1')").run();
   }
 }
 
