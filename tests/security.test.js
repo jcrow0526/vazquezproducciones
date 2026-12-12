@@ -320,6 +320,17 @@ async function runTests() {
   assert.equal(cancelScan.data.reason, 'CANCELLED');
   pass('18. Rechazo en puerta de boletos pertenecientes a órdenes canceladas (CANCELLED)');
 
+  // 19. Venue catalog (/mapas.html) restricted strictly to Admin
+  const anonMapas = await fetch(BASE + '/mapas.html', { redirect: 'manual' });
+  assert.equal(anonMapas.status, 302, 'Anonymous must be redirected away from /mapas.html');
+  const custMapas = await fetch(BASE + '/mapas.html', { redirect: 'manual', headers: { Cookie: custLogin.cookie } });
+  assert.equal(custMapas.status, 302, 'Customer must be redirected away from /mapas.html');
+  const chkMapas = await fetch(BASE + '/mapas.html', { redirect: 'manual', headers: { Cookie: chkLogin.cookie } });
+  assert.equal(chkMapas.status, 302, 'Checker must be redirected away from /mapas.html');
+  const admMapas = await fetch(BASE + '/mapas.html', { redirect: 'manual', headers: { Cookie: admLogin.cookie } });
+  assert.equal(admMapas.status, 200, 'Admin must be able to access /mapas.html');
+  pass('19. Catálogo de 19 recintos (/mapas.html) bloqueado para clientes/checadores (302) y visible solo a Admin (200)');
+
   cleanupTestData();
   console.log(`\nALL ${results.length} SECURITY & ANTI-OVERSELLING TESTS PASSED!`);
 }

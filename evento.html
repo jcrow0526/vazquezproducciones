@@ -199,9 +199,12 @@
           <h2>Confirmar Compra</h2>
           <button type="button" id="closeCheckoutBtn" class="remove-btn" style="font-size:24px">&times;</button>
         </div>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:14px;line-height:1.5">
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
           No necesitas cuenta para comprar. Ingresa tus datos para emitir tus boletos digitales al instante.
         </p>
+        <div id="checkoutDemoBadge" style="display:none;padding:8px 11px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border-gold);font-size:11.5px;margin-bottom:12px">
+          <strong>Modo Demo:</strong> Pago simulado sin cargo real · Genera boletos QR verificables en puerta.
+        </div>
         <div id="checkoutSummary" class="ticket-box" style="font-size:12px"></div>
         <div id="checkoutErr" class="c-err"></div>
         <form id="checkoutForm">

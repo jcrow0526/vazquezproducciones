@@ -178,6 +178,16 @@ function serveStatic(req, res, pathname) {
   try { cleanPath = decodeURIComponent(cleanPath); } catch {
     res.writeHead(400); return res.end('Bad Request');
   }
+
+  // Restrict full 19-venue catalog (mapas.html) strictly to admins!
+  if (cleanPath === '/mapas.html') {
+    const cookies = parseCookies(req);
+    const user = getSessionUser(cookies.vp_session);
+    if (!user || user.role !== 'admin') {
+      res.writeHead(302, { ...SECURITY_HEADERS, Location: '/' });
+      return res.end();
+    }
+  }
   const absPath = path.resolve(ROOT_DIR, '.' + cleanPath);
   if (!absPath.startsWith(ROOT_DIR)) {
     res.writeHead(403); return res.end('Forbidden');

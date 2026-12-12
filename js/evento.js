@@ -218,9 +218,11 @@
 
     checkoutErr.style.display = 'none';
     const confirmBtn = document.getElementById('confirmOrderBtn');
+    const demoNote = document.getElementById('checkoutDemoBadge');
+    if (demoNote) demoNote.style.display = paymentConfig.enabled ? 'none' : 'block';
     confirmBtn.textContent = paymentConfig.enabled
       ? `Pagar con eCartPay (${formatMXN(total)})`
-      : `Confirmar y emitir boletos (${formatMXN(total)})`;
+      : `Confirmar compra DEMO (${formatMXN(total)})`;
     checkoutStep1.style.display = '';
     checkoutStep2.style.display = 'none';
     checkoutModal.classList.add('is-open');

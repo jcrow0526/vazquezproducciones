@@ -249,6 +249,10 @@
   // Initial load
   Promise.all([
     api('/api/auth/me').then(d => { currentUser = d.user; updateNav(); }).catch(() => {}),
+    api('/api/payments/config').then(d => {
+      const banner = document.getElementById('demoBanner');
+      if (banner && d && !d.enabled) banner.style.display = 'block';
+    }).catch(() => {}),
     api('/api/events').then(d => { allEvents = d.events || []; populateCities(); renderEvents(); })
   ]);
 })();
