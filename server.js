@@ -144,9 +144,67 @@ async function readBody(req, maxBytes = 1e6) {
 
 function getRequestOrigin(req, cfgBaseUrl) {
   if (cfgBaseUrl) return cfgBaseUrl;
-  const proto = req.headers['x-forwarded-proto'] || 'http';
-  const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
   return `${proto}://${host}`;
+}
+
+function escAttr(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildOgMetaBlock(req, urlObj, cleanPath) {
+  const origin = getRequestOrigin(req, process.env.APP_BASE_URL ? String(process.env.APP_BASE_URL).replace(/\/$/, '') : '');
+  const pageUrl = `${origin}${urlObj.pathname}${urlObj.search || ''}`;
+  const ogImageUrl = `${origin}/assets/og-logo.jpg?v=2`;
+
+  let title = 'Vazsquez Producciones — Cartelera y Boletos';
+  let description = 'Creadores de Emociones. Elige tu función, selecciona tus asientos exactos en el mapa interactivo y recibe tus boletos QR al instante.';
+
+  if (cleanPath === '/evento.html') {
+    const evId = Number(urlObj.searchParams.get('id') || 0);
+    const ev = evId ? db.prepare('SELECT title, subtitle, venue_name, city, event_date, event_time FROM events WHERE id = ?').get(evId) : null;
+    if (ev) {
+      title = `${ev.title} — Vazsquez Producciones`;
+      description = `${ev.event_date} · ${ev.event_time} hrs · ${ev.venue_name} (${ev.city}). Selecciona tus asientos en el mapa interactivo y recibe tus boletos QR.`;
+    } else {
+      title = 'Seleccionar Asientos — Vazsquez Producciones';
+      description = 'Selecciona tus asientos exactos en el mapa interactivo del teatro y recibe tus boletos QR de Vazsquez Producciones.';
+    }
+  } else if (cleanPath === '/admin.html') {
+    title = 'Panel de Administración — Vazsquez Producciones';
+    description = 'Vazsquez Producciones — Creadores de Emociones.';
+  } else if (cleanPath === '/checador.html') {
+    title = 'Checador QR — Vazsquez Producciones';
+    description = 'Control de acceso y verificación de boletos QR — Vazsquez Producciones.';
+  }
+
+  return [
+    '<!-- OG_META_START -->',
+    `  <meta name="description" content="${escAttr(description)}">`,
+    '  <meta property="og:type" content="website">',
+    '  <meta property="og:locale" content="es_MX">',
+    '  <meta property="og:site_name" content="Vazsquez Producciones">',
+    `  <meta property="og:url" content="${escAttr(pageUrl)}">`,
+    `  <meta property="og:title" content="${escAttr(title)}">`,
+    `  <meta property="og:description" content="${escAttr(description)}">`,
+    `  <meta property="og:image" content="${escAttr(ogImageUrl)}">`,
+    `  <meta property="og:image:secure_url" content="${escAttr(ogImageUrl)}">`,
+    '  <meta property="og:image:type" content="image/jpeg">',
+    '  <meta property="og:image:width" content="1200">',
+    '  <meta property="og:image:height" content="630">',
+    '  <meta property="og:image:alt" content="Vazsquez Producciones — Creadores de Emociones">',
+    `  <link rel="image_src" href="${escAttr(ogImageUrl)}">`,
+    '  <meta name="twitter:card" content="summary_large_image">',
+    `  <meta name="twitter:title" content="${escAttr(title)}">`,
+    `  <meta name="twitter:description" content="${escAttr(description)}">`,
+    `  <meta name="twitter:image" content="${escAttr(ogImageUrl)}">`,
+    '  <!-- OG_META_END -->'
+  ].join('\n');
 }
 
 function formatEventRow(row) {
@@ -175,7 +233,7 @@ function formatEventRow(row) {
   };
 }
 
-function serveStatic(req, res, pathname) {
+function serveStatic(req, res, pathname, urlObj) {
   let cleanPath = pathname === '/' ? '/index.html' : pathname;
   try { cleanPath = decodeURIComponent(cleanPath); } catch {
     res.writeHead(400); return res.end('Bad Request');
@@ -206,10 +264,27 @@ function serveStatic(req, res, pathname) {
       return res.end('Archivo no encontrado');
     }
     const ext = path.extname(absPath).toLowerCase();
+    if (ext === '.html' && urlObj) {
+      fs.readFile(absPath, 'utf8', (readErr, html) => {
+        if (readErr) {
+          res.writeHead(500); return res.end('Error leyendo página');
+        }
+        const rendered = html.includes('<!-- OG_META_START -->')
+          ? html.replace(/<!-- OG_META_START -->[\s\S]*?<!-- OG_META_END -->/, buildOgMetaBlock(req, urlObj, cleanPath))
+          : html;
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache'
+        });
+        return res.end(rendered);
+      });
+      return;
+    }
     res.writeHead(200, {
       ...SECURITY_HEADERS,
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300'
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
     });
     fs.createReadStream(absPath).pipe(res);
   });
@@ -1671,7 +1746,7 @@ const server = http.createServer(async (req, res) => {
     if (urlObj.pathname.startsWith('/api/')) {
       await handleApi(req, res, urlObj);
     } else {
-      serveStatic(req, res, urlObj.pathname);
+      serveStatic(req, res, urlObj.pathname, urlObj);
     }
   } catch (err) {
     console.error('[Server Error]', err);
