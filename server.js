@@ -160,7 +160,7 @@ function escAttr(str) {
 function buildOgMetaBlock(req, urlObj, cleanPath) {
   const origin = getRequestOrigin(req, process.env.APP_BASE_URL ? String(process.env.APP_BASE_URL).replace(/\/$/, '') : '');
   const pageUrl = `${origin}${urlObj.pathname}${urlObj.search || ''}`;
-  const ogImageUrl = `${origin}/assets/og-logo.jpg?v=2`;
+  const ogImageUrl = `${origin}/assets/og-logo.jpg?v=3`;
 
   let title = 'Vazsquez Producciones — Cartelera y Boletos';
   let description = 'Creadores de Emociones. Elige tu función, selecciona tus asientos exactos en el mapa interactivo y recibe tus boletos QR al instante.';
@@ -272,20 +272,25 @@ function serveStatic(req, res, pathname, urlObj) {
         const rendered = html.includes('<!-- OG_META_START -->')
           ? html.replace(/<!-- OG_META_START -->[\s\S]*?<!-- OG_META_END -->/, buildOgMetaBlock(req, urlObj, cleanPath))
           : html;
+        const buf = Buffer.from(rendered, 'utf8');
         res.writeHead(200, {
           ...SECURITY_HEADERS,
           'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': buf.length,
           'Cache-Control': 'no-cache'
         });
-        return res.end(rendered);
+        if (req.method === 'HEAD') return res.end();
+        return res.end(buf);
       });
       return;
     }
     res.writeHead(200, {
       ...SECURITY_HEADERS,
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Content-Length': stat.size,
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
     });
+    if (req.method === 'HEAD') return res.end();
     fs.createReadStream(absPath).pipe(res);
   });
 }

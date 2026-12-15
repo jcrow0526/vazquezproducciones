@@ -11,7 +11,7 @@ COPY services ./services
 COPY css ./css
 COPY js ./js
 COPY index.html evento.html admin.html checador.html mapas.html ./
-COPY assets/logo-vp.png assets/icon.svg ./assets/
+COPY assets/logo-vp.png assets/icon.svg assets/og-logo.jpg assets/favicon-vp.png ./assets/
 COPY assets/posters ./assets/posters
 
 RUN mkdir -p /app/data /app/data/wa-auth /app/assets/uploads
