@@ -367,7 +367,7 @@ async function handleApi(req, res, urlObj) {
   // === PUBLIC EVENTS ===
   if (pathname === '/api/events' && method === 'GET') {
     const includeAll = urlObj.searchParams.get('all') === '1' && currentUser && currentUser.role === 'admin';
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
     const sql = `
       SELECT e.*,
         COALESCE((SELECT SUM(o.ticket_count) FROM orders o WHERE o.event_id = e.id AND o.status = 'confirmed'), 0) AS sold_tickets

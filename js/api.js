@@ -63,10 +63,10 @@
     const apply = (theme) => {
       const t = theme === 'mono' ? 'mono' : 'dark';
       document.documentElement.setAttribute('data-theme', t);
-      try { localStorage.setItem('vp_theme', t); } catch {}
+      try { localStorage.setItem('vp_theme_v2', t); } catch {}
       if (fab) {
         fab.innerHTML = t === 'mono' ? MOON_SVG : SUN_SVG;
-        fab.title = t === 'mono' ? 'Cambiar a modo oscuro' : 'Cambiar a blanco y negro';
+        fab.title = t === 'mono' ? 'Cambiar a estilo teatro oscuro' : 'Cambiar a modo claro';
       }
       document.querySelectorAll('[data-theme-set]').forEach(btn => {
         btn.classList.toggle('is-active', btn.dataset.themeSet === t);
@@ -84,8 +84,8 @@
     });
 
     const urlTheme = new URLSearchParams(window.location.search).get('theme');
-    const saved = (() => { try { return localStorage.getItem('vp_theme'); } catch { return null; } })();
-    apply(urlTheme || saved || 'mono');
+    const saved = (() => { try { return localStorage.getItem('vp_theme_v2'); } catch { return null; } })();
+    apply(urlTheme || saved || 'dark');
   }
 
   function escHtml(str) {

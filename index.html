@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="es" data-theme="mono">
+<html lang="es" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Vazsquez Producciones — Cartelera y Boletos</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0708">
+  <title>VaZSquez Producciones · Cartelera y Boletos</title>
   <link rel="icon" type="image/png" href="assets/favicon-vp.png">
   <link rel="apple-touch-icon" href="assets/favicon-vp.png">
   <!-- OG_META_START -->
@@ -27,62 +28,190 @@
   <link rel="stylesheet" href="css/portal.css">
 </head>
 <body>
-  <div id="demoBanner" style="display:none;background:#18181b;color:#faf8f5;text-align:center;padding:7px 14px;font-size:11.5px;letter-spacing:0.04em;border-bottom:1px solid rgba(255,255,255,0.12)">
-    <strong>MODO DEMO ACTIVO</strong> · Selecciona cualquier función y prueba la compra completa con boletos QR sin cobro real.
+  <div class="grano" aria-hidden="true"></div>
+  <div class="vineta" aria-hidden="true"></div>
+
+  <!-- 1. Telón de entrada -->
+  <div class="telon" id="telon" role="dialog" aria-label="Entrada al teatro">
+    <div class="luz"></div>
+    <div class="bambalina"></div>
+    <div class="cortina izq"></div>
+    <div class="cortina der"></div>
+    <div class="telon-centro">
+      <img src="assets/logo-vp.png" alt="VaZSquez Producciones" class="telon-logo">
+      <p class="telon-presenta">presenta su temporada en vivo</p>
+      <p class="llamada-texto">Que comience la función</p>
+    </div>
+    <button type="button" class="telon-saltar" id="saltarTelon">Saltar &rsaquo;</button>
   </div>
-  <header class="site-header">
-    <div class="nav-inner">
-      <a href="index.html" class="nav-brand">
-        <div class="nav-logo-box">
-          <img src="assets/logo-vp.png" alt="Vazsquez Producciones">
-        </div>
-        <div>
-          <div class="nav-brand-title">Vazsquez Producciones</div>
-          <div class="nav-brand-sub">Creadores de Emociones.</div>
-        </div>
+
+  <div id="demoBanner" style="display:none;background:#1a0b0d;color:#efe6d8;text-align:center;padding:7px 14px;font-size:11.5px;letter-spacing:0.04em;border-bottom:1px solid rgba(201,164,92,0.28)">
+    <strong style="color:#e6c98a">MODO DEMO ACTIVO</strong> · Selecciona cualquier función y prueba la compra completa con boletos QR sin cobro real.
+  </div>
+
+  <!-- 2. Encabezado teatral -->
+  <header class="cabecera">
+    <div class="contenedor cabecera-inner">
+      <a href="index.html" class="cabecera-logo" aria-label="VaZSquez Producciones">
+        <img src="assets/logo-vp.png" alt="VaZSquez Producciones">
       </a>
 
-      <div class="nav-actions">
+      <nav class="vp-nav-links" aria-label="Navegación principal">
+        <a href="#cartelera">Cartelera</a>
+        <a href="#funciones">Funciones</a>
+        <a href="#experiencia">La experiencia</a>
+        <a href="#visita">Tu visita</a>
+      </nav>
+
+      <label class="ciudad-select">
+        <svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        <select id="cityFilter" aria-label="Filtrar por ciudad">
+          <option value="">Todas las ciudades</option>
+        </select>
+      </label>
+
+      <div class="cabecera-acciones">
         <a href="checador.html" id="navCheckerBtn" class="btn btn-outline btn-sm" style="display:none">Checador QR</a>
-        <a href="admin.html" id="navAdminBtn" class="btn btn-outline btn-sm" style="display:none">Administración</a>
-        <button type="button" id="navTicketsBtn" class="btn btn-ghost btn-sm" style="display:none">Mis Boletos</button>
-        <button type="button" id="navAuthBtn" class="btn btn-primary btn-sm">Iniciar Sesión</button>
+        <a href="admin.html" id="navAdminBtn" class="btn btn-outline btn-sm" style="display:none">Admin</a>
+        <button type="button" id="navTicketsBtn" class="btn btn-outline btn-sm" style="display:none">Mis Boletos</button>
+        <button type="button" id="navAuthBtn" class="btn btn-primary btn-sm">Mis Boletos</button>
         <button type="button" id="navLogoutBtn" class="btn btn-ghost btn-sm" style="display:none">Salir</button>
       </div>
     </div>
   </header>
 
-  <section class="hero">
-    <img src="assets/logo-vp.png" alt="VP" class="hero-monogram">
-    <div class="hero-eyebrow">Cartelera Oficial · Compra Directa Sin Registro Obligatorio</div>
-    <h1>Vive el Teatro en Primera Fila</h1>
-    <p>Elige tu función, selecciona tus asientos exactos en el mapa interactivo del recinto y recibe tus boletos al instante.</p>
-  </section>
+  <main>
+    <!-- 3. Lobby: Tablero de Marquesina con Foquitos -->
+    <section class="lobby" id="cartelera">
+      <div class="contenedor">
+        <div class="tablero">
+          <div class="letrero">
+            <p class="eyebrow">En cartelera · VaZSquez Producciones</p>
+            <h1>¿Te atreves a <span>entrar</span>?</h1>
+            <p class="bajada">Elige tu función, escoge tus butacas exactas en el mapa interactivo del teatro y recibe tus boletos QR al instante, sin registro obligatorio.</p>
+          </div>
 
-  <main class="container">
-    <div class="filters-bar">
-      <input id="searchInput" class="input" type="search" placeholder="Buscar obra, concierto, teatro o ciudad...">
-      <select id="cityFilter" class="select" aria-label="Filtrar por ciudad">
-        <option value="">Todas las ciudades</option>
-      </select>
-      <div class="cat-pills" id="catPills">
-        <button type="button" class="cat-pill is-active" data-cat="">Todos</button>
-        <button type="button" class="cat-pill" data-cat="Teatro">Teatro</button>
-        <button type="button" class="cat-pill" data-cat="Concierto">Concierto</button>
-        <button type="button" class="cat-pill" data-cat="Comedia">Comedia</button>
-        <button type="button" class="cat-pill" data-cat="Stand-Up">Stand-Up</button>
-        <button type="button" class="cat-pill" data-cat="Infantil">Infantil</button>
+          <div class="lobby-toolbar">
+            <div class="filtros" id="catPills" role="tablist" aria-label="Filtrar por categoría">
+              <button type="button" class="filtro activo" data-cat="">Todas</button>
+              <button type="button" class="filtro" data-cat="Teatro">Teatro</button>
+              <button type="button" class="filtro" data-cat="Concierto">Concierto</button>
+              <button type="button" class="filtro" data-cat="Comedia">Comedia</button>
+              <button type="button" class="filtro" data-cat="Stand-Up">Stand-Up</button>
+              <button type="button" class="filtro" data-cat="Infantil">Infantil</button>
+            </div>
+            <div class="lobby-search-row">
+              <input id="searchInput" class="input" type="search" placeholder="Buscar obra, teatro, artista o ciudad...">
+            </div>
+          </div>
+
+          <div id="eventsGrid" class="rejilla">
+            <div style="grid-column:1/-1;text-align:center;padding:48px;color:var(--hueso-3)">Cargando cartelera...</div>
+          </div>
+        </div>
       </div>
+    </section>
+
+    <!-- Marquesina corrida de boletos -->
+    <div class="marquesina" aria-label="Próximas funciones en marquesina">
+      <div class="marquesina-sello"><i></i>Taquilla<br>abierta</div>
+      <div class="marquesina-pista" id="marquesinaTrack"></div>
     </div>
 
-    <div id="eventsGrid" class="events-grid">
-      <div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted)">Cargando cartelera...</div>
-    </div>
+    <!-- 4. Próximas funciones (horarios agrupados por sede) -->
+    <section class="seccion" id="funciones">
+      <div class="contenedor">
+        <div class="funciones-cabeza">
+          <div>
+            <p class="eyebrow">Horarios en gira</p>
+            <h2 class="titulo-seccion">Próximas funciones</h2>
+          </div>
+          <p style="color:var(--hueso-3);font-size:0.88rem">Selecciona cualquier fecha para ir directo al mapa de butacas.</p>
+        </div>
+        <div class="horarios" id="showtimesList"></div>
+      </div>
+    </section>
+
+    <!-- 5. La experiencia -->
+    <section class="seccion experiencia" id="experiencia">
+      <div class="contenedor">
+        <p class="eyebrow">Creadores de emociones</p>
+        <h2 class="titulo-seccion">Lo que pasa adentro no se cuenta.<br><em class="titulo-acento">Se vive.</em></h2>
+        <p class="exp-intro">Cada puesta en escena está diseñada para sentirse a unos metros de tu butaca: luces, música, actuaciones en vivo y una atmósfera que te acompaña mucho después de que cae el telón.</p>
+
+        <div class="exp-rejilla">
+          <div class="exp">
+            <div class="num">I</div>
+            <h3>Historias que te atrapan</h3>
+            <p>Producciones pensadas para mantenerte al filo de la butaca. Sin cortes, sin segunda toma y con la fuerza irrepetible del teatro en vivo.</p>
+          </div>
+          <div class="exp">
+            <div class="num">II</div>
+            <h3>Cada detalle hecho a mano</h3>
+            <p>Escenografía, vestuario, diseño sonoro e iluminación creados específicamente para cada recinto de nuestra gira por todo México.</p>
+          </div>
+          <div class="exp">
+            <div class="num">III</div>
+            <h3>Cuando se cierra el telón</h3>
+            <p>El público sale comentando la función, conmovido y emocionado. Ese es nuestro sello en cada ciudad: crear noches imposibles de olvidar.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Cita del público -->
+    <section class="cita">
+      <div class="contenedor">
+        <p class="eyebrow">Lo que más se escucha a la salida</p>
+        <blockquote>“Venía a pasar un buen rato y terminé completamente conmovido.”</blockquote>
+      </div>
+    </section>
+
+    <!-- 7. Tu visita -->
+    <section class="seccion" id="visita">
+      <div class="contenedor">
+        <p class="eyebrow">Antes de la función</p>
+        <h2 class="titulo-seccion">Tu visita</h2>
+        <div class="visita">
+          <div class="visita-card">
+            <div class="ic"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+            <div>
+              <h4>Llega 20 minutos antes</h4>
+              <p>Las puertas abren 20 minutos antes de la función. Tu boleto con código QR entra directo desde tu celular.</p>
+            </div>
+          </div>
+          <div class="visita-card">
+            <div class="ic"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10h18M5 10V20h14V10M8 10V6a4 4 0 0 1 8 0v4"/></svg></div>
+            <div>
+              <h4>Compra sin cuenta obligatoria</h4>
+              <p>Aparta tus lugares en segundos solo con tu correo y WhatsApp; al finalizar puedes crear tu cuenta si deseas ver todo tu historial.</p>
+            </div>
+          </div>
+          <div class="visita-card">
+            <div class="ic"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 4-9 4-9-4 9-4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg></div>
+            <div>
+              <h4>Butaca numerada en vivo</h4>
+              <p>Lo que eliges en el plano interactivo de cada teatro es exactamente donde te sientas, con validación instantánea en puerta.</p>
+            </div>
+          </div>
+          <div class="visita-card">
+            <div class="ic"><svg class="icono" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.3 13.8c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.6-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.6-.4.4c-.1.1-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.3 2.4 1.5.3.1.5.1.6-.1l.9-1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.7-.1 1.3z"/></svg></div>
+            <div>
+              <h4>Boletos por WhatsApp</h4>
+              <p>Al confirmar tu compra recibes tus boletos QR digitales listos para mostrar en el acceso del teatro.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <footer class="site-footer">
-    <strong>VAZSQUEZ PRODUCCIONES</strong> · CREADORES DE EMOCIONES. ·
-    <a href="admin.html" style="text-decoration:underline">Acceso Administradores</a>
+  <footer class="pie">
+    <div class="contenedor">
+      <img src="assets/logo-vp.png" alt="VaZSquez Producciones" class="pie-logo">
+      <p>VaZSquez Producciones · Creadores de Emociones · #NosVemosEnElTeatro</p>
+      <p>© 2026 VaZSquez Producciones · <a href="admin.html" style="color:var(--oro-2);text-decoration:underline">Administración</a></p>
+    </div>
   </footer>
 
   <!-- Auth Modal (Login / Registro opcional) -->
@@ -139,7 +268,7 @@
   <div id="ticketsModal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-card wide">
       <div class="modal-head">
-        <h2>Mis Boletos e Historial</h2>
+        <h2>Mis Boletos Comprados</h2>
         <button type="button" class="close-x" data-close-modal="ticketsModal">&times;</button>
       </div>
       <div id="ticketsList"></div>
