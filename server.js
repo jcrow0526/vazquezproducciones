@@ -429,15 +429,19 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 400, { error: 'eCartPay no está activo.' });
     }
     const rawBody = await readRawBody(req, 1e6);
-    const sig = req.headers['x-ecartpay-signature'] || req.headers['x-webhook-signature'] || '';
+    const sig = req.headers['x-pay-signature'] || req.headers['x-ecartpay-signature'] || req.headers['x-webhook-signature'] || '';
     if (!ecartpay.verifyWebhookSignature(rawBody, sig, cfg.webhookSecret)) {
       return sendJson(res, 401, { error: 'Firma de webhook inválida' });
     }
     let payload = {};
     try { payload = JSON.parse(rawBody || '{}'); } catch {}
 
-    const refCode = payload.reference || payload.data?.reference || '';
+    const refCode = payload.reference_id || payload.data?.reference_id || payload.reference || payload.data?.reference || '';
     const epId = payload.id || payload.order_id || payload.data?.id || '';
+    const hashParam = urlObj.searchParams.get('hash') || '';
+    if (hashParam && epId && !ecartpay.verifyOrderHash(epId, hashParam, cfg.privateKey)) {
+      return sendJson(res, 401, { error: 'Hash de notificación inválido' });
+    }
     let orderRow = refCode
       ? db.prepare('SELECT * FROM orders WHERE code = ?').get(refCode)
       : (epId ? db.prepare('SELECT * FROM orders WHERE ecartpay_order_id = ?').get(epId) : null);
@@ -739,7 +743,20 @@ async function handleApi(req, res, urlObj) {
         const st = String(verified?.status || '').toLowerCase();
         if (['paid', 'completed', 'approved', 'succeeded'].includes(st)) {
           paymentStatus = 'paid';
-          db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed', expires_at = '' WHERE id = ?").run(row.id);
+          const upd = db.prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed', expires_at = '' WHERE id = ? AND payment_status != 'paid'").run(row.id);
+          if (upd.changes === 1 && row.buyer_phone) {
+            whatsapp.sendOrderTickets({
+              code: row.code,
+              buyerName: row.buyer_name,
+              buyerPhone: row.buyer_phone,
+              eventTitle: row.event_title,
+              venueName: row.venue_name,
+              eventDate: row.event_date,
+              eventTime: row.event_time,
+              ticketCount: row.ticket_count,
+              totalAmount: row.total_amount
+            }, getTicketsByOrderId(row.id)).catch(() => {});
+          }
         } else if (['cancelled', 'canceled', 'failed', 'expired'].includes(st)) {
           paymentStatus = 'failed';
           db.exec('BEGIN IMMEDIATE');

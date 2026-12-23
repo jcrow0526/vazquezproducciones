@@ -5,3 +5,7 @@ assets/CampoVerde/
 assets/WhatsApp Image*.jpeg
 .DS_Store
 *.log
+.env
+.env.*
+!.env.example
+.playwright-mcp/

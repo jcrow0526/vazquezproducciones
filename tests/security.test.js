@@ -31,13 +31,29 @@ async function req(p, opts = {}, cookie = '', ip = '10.0.0.1') {
   };
 }
 
+let origClavDate = null;
+function ensureClavijeroUpcoming() {
+  const row = db.prepare("SELECT id, event_date FROM events WHERE venue_key = 'clavijero' LIMIT 1").get();
+  if (row) {
+    origClavDate = { id: row.id, date: row.event_date };
+    const futureDate = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+    if (row.event_date < futureDate) {
+      db.prepare('UPDATE events SET event_date = ? WHERE id = ?').run(futureDate, row.id);
+    }
+  }
+}
+
 function cleanupTestData() {
   db.prepare("DELETE FROM orders WHERE buyer_email LIKE '%@sectest.local'").run();
   db.prepare("DELETE FROM users WHERE email LIKE '%@sectest.local'").run();
+  if (origClavDate) {
+    db.prepare('UPDATE events SET event_date = ? WHERE id = ?').run(origClavDate.date, origClavDate.id);
+  }
 }
 
 async function runTests() {
   cleanupTestData();
+  ensureClavijeroUpcoming();
   const results = [];
   const pass = (name) => { results.push(`PASS: ${name}`); console.log(`✓ ${name}`); };
 

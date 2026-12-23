@@ -63,31 +63,53 @@ async function getAuthToken(cfg, forceRefresh = false) {
 
 async function createCheckoutOrder(cfg, payload) {
   const token = await getAuthToken(cfg);
+  const fullName = String(payload.customer?.name || 'Cliente').trim();
+  const parts = fullName.split(/\s+/);
+  const firstName = parts[0] || 'Cliente';
+  const lastName = parts.slice(1).join(' ') || undefined;
+  const cleanPhone = String(payload.customer?.phone || '').replace(/\D+/g, '');
+
   const body = {
     currency: 'MXN',
-    reference: payload.orderCode,
+    first_name: firstName,
+    ...(lastName ? { last_name: lastName } : {}),
+    email: payload.customer?.email || undefined,
+    ...(cleanPhone.length >= 10 ? { phone: cleanPhone } : {}),
+    reference_id: payload.orderCode,
+    reference: `Boletos Vazsquez Producciones · ${payload.orderCode}`,
     notify_url: payload.notifyUrl,
     redirect_url: payload.redirectUrl,
+    send_email: true,
     items: payload.items.map(it => ({
-      name: it.name,
-      quantity: it.quantity,
-      price: Number(it.price)
-    })),
-    customer: {
-      name: payload.customer.name,
-      email: payload.customer.email,
-      phone: payload.customer.phone || undefined
-    }
+      name: String(it.name || 'Boleto').slice(0, 120),
+      quantity: Number(it.quantity) || 1,
+      price: Number(it.price),
+      is_service: true
+    }))
   };
 
-  const res = await fetch(`${cfg.baseUrl}/api/orders`, {
+  let res = await fetch(`${cfg.baseUrl}/api/orders`, {
     method: 'POST',
     headers: {
       Authorization: token,
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
     },
     body: JSON.stringify(body)
   });
+
+  if (res.status === 401) {
+    const freshToken = await getAuthToken(cfg, true);
+    res = await fetch(`${cfg.baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: {
+        Authorization: freshToken,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(body)
+    });
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -97,25 +119,43 @@ async function createCheckoutOrder(cfg, payload) {
   return {
     ecartpayOrderId: data.id || data._id || data.order_id || '',
     payLink: data.pay_link || data.checkout_url || data.url || '',
-    status: data.status || 'pending',
+    status: data.status || 'created',
     raw: data
   };
 }
 
 async function getOrderStatus(cfg, ecartpayOrderId) {
-  const token = await getAuthToken(cfg);
-  const res = await fetch(`${cfg.baseUrl}/api/orders/${encodeURIComponent(ecartpayOrderId)}`, {
+  let token = await getAuthToken(cfg);
+  let res = await fetch(`${cfg.baseUrl}/api/orders/${encodeURIComponent(ecartpayOrderId)}`, {
     method: 'GET',
     headers: {
       Authorization: token,
-      'Content-Type': 'application/json'
+      Accept: 'application/json'
     }
   });
+  if (res.status === 401) {
+    token = await getAuthToken(cfg, true);
+    res = await fetch(`${cfg.baseUrl}/api/orders/${encodeURIComponent(ecartpayOrderId)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: token,
+        Accept: 'application/json'
+      }
+    });
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.message || data.error || `Error consultando orden eCartPay (HTTP ${res.status})`);
   }
   return data;
+}
+
+function verifyOrderHash(orderId, hashParam, privateKey) {
+  if (!hashParam || !privateKey || !orderId) return true;
+  const expected = crypto.createHmac('sha256', privateKey).update(String(orderId)).digest('hex');
+  const provided = String(hashParam).trim();
+  if (expected.length !== provided.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(provided));
 }
 
 function verifyWebhookSignature(rawBody, signatureHeader, secret) {
@@ -132,5 +172,6 @@ module.exports = {
   getAuthToken,
   createCheckoutOrder,
   getOrderStatus,
+  verifyOrderHash,
   verifyWebhookSignature
 };
