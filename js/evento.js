@@ -239,7 +239,8 @@
       ? '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(245,158,11,0.18);color:#d97706;font-weight:700;margin-left:8px">Pago en verificación</span>'
       : '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(34,197,94,0.18);color:#16a34a;font-weight:700;margin-left:8px">Pagado</span>';
 
-    const qrCardsHtml = (order.tickets || []).map(t => `
+    const isPaid = order.paymentStatus === 'paid';
+    const qrCardsHtml = isPaid ? (order.tickets || []).map(t => `
       <div style="display:flex;align-items:center;gap:12px;padding:10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);margin-top:8px">
         <div style="flex-shrink:0">${renderQrSvg(t.qrToken, 92)}</div>
         <div style="min-width:0;font-size:11.5px">
@@ -248,7 +249,7 @@
           <div style="font-family:monospace;font-size:11px;margin-top:4px;word-break:break-all">${escHtml(t.ticketCode)}</div>
         </div>
       </div>
-    `).join('');
+    `).join('') : '';
 
     document.getElementById('digitalTicketBox').innerHTML = `
       <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
@@ -260,7 +261,7 @@
       <div style="font-size:12px;margin-bottom:6px"><strong>A nombre de:</strong> ${escHtml(order.buyerName)} (${escHtml(order.buyerEmail)})</div>
       <div style="font-size:12px;margin-bottom:8px"><strong>Lugares (${order.ticketCount}):</strong> ${escHtml(seatLines)}</div>
       <div style="font-size:15px;font-weight:700;margin-bottom:8px">Total: ${formatMXN(order.totalAmount)}</div>
-      ${qrCardsHtml ? `<div style="margin-top:8px"><div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--text-muted)">Boletos con Código QR (presenta en puerta)</div>${qrCardsHtml}</div>` : ''}
+      ${qrCardsHtml ? `<div style="margin-top:8px"><div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--text-muted)">Boletos con Código QR (presenta en puerta)</div>${qrCardsHtml}</div>` : (order.paymentStatus === 'pending' ? `<div style="margin-top:8px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);font-size:12px;color:#f59e0b">Tus asientos están apartados por 15 minutos. Completa el pago en eCartPay para liberar tus boletos QR.</div>` : '')}
       ${order.paymentStatus === 'pending' && order.payLink ? `<div style="margin-top:10px"><a href="${escHtml(order.payLink)}" class="btn btn-primary" style="display:block;text-align:center;text-decoration:none">Completar pago en eCartPay</a></div>` : ''}
     `;
 
