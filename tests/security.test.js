@@ -450,6 +450,93 @@ async function runTests() {
   assert.ok((dailyCsv.headers.get('content-type') || '').includes('text/csv'));
   pass('23. Reporte de Ventas por Día y CSV protegidos (403 a no-admins) con conteo exacto de pagados y cortesías');
 
+  // 24. Strict Static Allowlist + CSP + Permissions-Policy (blocks .env, package.json, Dockerfile, tests/, dotfiles)
+  for (const blocked of ['/.env', '/.env.example', '/package.json', '/Dockerfile', '/tests/security.test.js', '/.gitignore', '/server.js']) {
+    const r = await fetch(BASE + blocked);
+    assert.equal(r.status, 403, `Expected 403 for ${blocked}, got ${r.status}`);
+  }
+  const idxRes = await fetch(BASE + '/index.html');
+  assert.equal(idxRes.status, 200);
+  assert.ok(idxRes.headers.get('content-security-policy'), 'CSP header must be present');
+  assert.ok((idxRes.headers.get('permissions-policy') || '').includes('camera=(self)'), 'Camera must be allowed for self (Checador QR)');
+  pass('24. Allowlist estricto de archivos estáticos (403 a .env/package.json/Dockerfile/tests), CSP y Permissions-Policy');
+
+  // 25. CSRF Cross-Origin Protection on authenticated state-changing endpoints
+  const csrfBlocked = await req('/api/admin/courtesies', {
+    method: 'POST',
+    headers: { Origin: 'https://evil-attacker.example' },
+    body: { eventId: clavijero.id, recipientName: 'CSRF Attacker', seats: [{ id: 'CLV-VIP-C-A-10' }] }
+  }, admLogin.cookie, '10.6.0.2');
+  assert.equal(csrfBlocked.status, 403, 'Cross-origin authenticated POST must be blocked (403)');
+  pass('25. Protección CSRF: solicitudes POST cross-origin con cookie de sesión bloqueadas (403)');
+
+  // 26. Past Event Purchase Block
+  const pastEv = db.prepare("SELECT id FROM events WHERE event_date < '2026-12-01' LIMIT 1").get();
+  if (pastEv) {
+    db.prepare("UPDATE events SET status = 'published' WHERE id = ?").run(pastEv.id);
+    const pastBuy = await req('/api/orders', {
+      method: 'POST',
+      body: {
+        eventId: pastEv.id,
+        buyerName: 'Time Traveler',
+        buyerEmail: 'past@sectest.local',
+        seats: [{ id: 'ORZ-VIP-A-1' }],
+        general: []
+      }
+    }, '', '10.12.0.1');
+    db.prepare("UPDATE events SET status = 'sold_out' WHERE id = ?").run(pastEv.id);
+    assert.equal(pastBuy.status, 400, 'Buying tickets for a past event must be rejected (400)');
+  }
+  pass('26. Bloqueo de compras sobre eventos pasados (400)');
+
+  // 27. Unpaid/Pending Order QR Token Redaction (never expose qrToken before payment is confirmed)
+  const pendCode = 'VP-PEND-' + Date.now();
+  const pendInfo = db.prepare(`
+    INSERT INTO orders (code, user_id, event_id, buyer_name, buyer_email, seats_json, general_json, ticket_count, total_amount, status, payment_provider, payment_status, expires_at)
+    VALUES (?, NULL, ?, 'Pending Guest', 'pending@sectest.local', '[]', '[]', 1, 500, 'confirmed', 'ecartpay', 'pending', ?)
+  `).run(pendCode, clavijero.id, new Date(Date.now() + 600000).toISOString());
+  db.prepare(`
+    INSERT INTO tickets (ticket_code, qr_token, order_id, event_id, seat_id, seat_label, zone, status)
+    VALUES (?, ?, ?, ?, '', 'Test Pending', 'vip', 'valid')
+  `).run('TKT-PEND000001', 'VP1.TKT-PEND000001.0000000000000000', Number(pendInfo.lastInsertRowid), clavijero.id);
+  const pendLookup = await req(`/api/orders/by-code/${pendCode}`, {}, '', '10.13.0.1');
+  assert.equal(pendLookup.status, 200);
+  assert.equal(pendLookup.data.order.tickets.length, 0, 'Pending unpaid order must NOT leak qrToken tickets');
+  pass('27. Ocultamiento estricto de tokens QR mientras el pago esté pendiente (0 boletos filtrados antes de pagar)');
+
+  // 28. CSV Formula Injection Neutralization
+  const formulaEv = await req('/api/admin/events', {
+    method: 'POST',
+    body: {
+      title: '=CMD("calc")',
+      venueKey: 'clavijero',
+      venueName: 'Teatro Francisco Clavijero',
+      city: 'Veracruz',
+      eventDate: '2027-06-01',
+      eventTime: '20:00',
+      status: 'draft',
+      prices: { vip: 500, platea: 400, palco: 400, galeria: 300 }
+    }
+  }, admLogin.cookie, '10.6.0.2');
+  assert.equal(formulaEv.status, 201);
+  const csvCheck = await fetch(BASE + '/api/admin/finances/export.csv?period=all', { headers: { Cookie: admLogin.cookie } }).then(r => r.text());
+  await req(`/api/admin/events/${formulaEv.data.event.id}`, { method: 'DELETE' }, admLogin.cookie, '10.6.0.2');
+  assert.ok(csvCheck.includes(`"'=CMD(""calc"")"`), 'Formula cell must be escaped with leading single quote');
+  pass('28. Neutralización de inyección de fórmulas Excel (CSV Formula Injection) en exportaciones');
+
+  // 29. Ecart Pay HMAC-SHA256 Order Hash & Webhook Signature Verification
+  const ecartpay = require('../services/ecartpay');
+  const cryptoMod = require('node:crypto');
+  const testOrderId = '6b2c7bbdf9fa973703b69b65';
+  const testSecret = 'priv_test_secret_key_12345';
+  const validHash = cryptoMod.createHmac('sha256', testSecret).update(testOrderId).digest('hex');
+  assert.equal(ecartpay.verifyOrderHash(testOrderId, validHash, testSecret), true);
+  assert.equal(ecartpay.verifyOrderHash(testOrderId, '0'.repeat(64), testSecret), false);
+  const validSig = cryptoMod.createHmac('sha256', testSecret).update('{"event":"orders.confirmation"}').digest('hex');
+  assert.equal(ecartpay.verifyWebhookSignature('{"event":"orders.confirmation"}', validSig, testSecret), true);
+  assert.equal(ecartpay.verifyWebhookSignature('{"event":"orders.confirmation"}', 'bad_sig', testSecret), false);
+  pass('29. Verificación criptográfica HMAC-SHA256 de hash de orden y firma de webhook de Ecart Pay');
+
   cleanupTestData();
   console.log(`\nALL ${results.length} SECURITY & ANTI-OVERSELLING TESTS PASSED!`);
 }

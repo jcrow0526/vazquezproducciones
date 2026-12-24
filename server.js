@@ -10,6 +10,7 @@ const {
   createSession,
   getSessionUser,
   deleteSession,
+  purgeExpiredSessions,
   releaseExpiredPendingOrders,
   verifyQrToken,
   createTicketsForOrder,
@@ -23,8 +24,17 @@ const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = __dirname;
 const PENDING_HOLD_MINUTES = 15;
 
-// Release expired pending eCartPay holds every 60s
-setInterval(() => releaseExpiredPendingOrders(), 60 * 1000).unref();
+// Release expired pending eCartPay holds & purge expired sessions/rate buckets every 60s
+setInterval(() => {
+  releaseExpiredPendingOrders();
+  purgeExpiredSessions();
+  const now = Date.now();
+  for (const [k, list] of rateBuckets.entries()) {
+    const fresh = list.filter(ts => now - ts < 15 * 60 * 1000);
+    if (fresh.length === 0) rateBuckets.delete(k);
+    else rateBuckets.set(k, fresh);
+  }
+}, 60 * 1000).unref();
 whatsapp.initIfSaved();
 
 // Sliding-window in-memory rate limiter
@@ -47,12 +57,36 @@ function getClientIp(req) {
 }
 
 function isSecureRequest(req) {
-  return String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https';
+  return String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
 }
 
 function buildSessionCookie(req, token, maxAgeSec) {
   const secure = isSecureRequest(req) ? '; Secure' : '';
   return `vp_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+}
+
+function isSameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // Non-browser clients or same-origin requests without Origin header
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
+}
+
+function csvEscapeCell(v) {
+  let str = String(v ?? '');
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function todayMexicoIso() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
 }
 
 function isValidPosterUrl(url) {
@@ -79,8 +113,16 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
 };
+
+function getResponseSecurityHeaders(req) {
+  if (req && isSecureRequest(req)) {
+    return { ...SECURITY_HEADERS, 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' };
+  }
+  return SECURITY_HEADERS;
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -127,7 +169,9 @@ function readRawBody(req, maxBytes = 1e6) {
       raw += chunk;
       if (raw.length > maxBytes) {
         req.destroy();
-        reject(new Error('Archivo o datos demasiado grandes (máx. 6 MB).'));
+        const err = new Error('Archivo o datos demasiado grandes (máx. 6 MB).');
+        err.statusCode = 413;
+        reject(err);
       }
     });
     req.on('end', () => resolve(raw));
@@ -139,7 +183,11 @@ async function readBody(req, maxBytes = 1e6) {
   const raw = await readRawBody(req, maxBytes);
   if (!raw) return {};
   try { return JSON.parse(raw); }
-  catch { throw new Error('JSON inválido'); }
+  catch {
+    const err = new Error('JSON inválido');
+    err.statusCode = 400;
+    throw err;
+  }
 }
 
 function getRequestOrigin(req, cfgBaseUrl) {
@@ -233,10 +281,17 @@ function formatEventRow(row) {
   };
 }
 
+const PUBLIC_HTML_ALLOWLIST = new Set(['index.html', 'evento.html', 'admin.html', 'checador.html', 'mapas.html']);
+const PUBLIC_DIR_ALLOWLIST = new Set(['css', 'js', 'assets']);
+
 function serveStatic(req, res, pathname, urlObj) {
+  const secHeaders = getResponseSecurityHeaders(req);
   let cleanPath = pathname === '/' ? '/index.html' : pathname;
   try { cleanPath = decodeURIComponent(cleanPath); } catch {
-    res.writeHead(400); return res.end('Bad Request');
+    res.writeHead(400, secHeaders); return res.end('Bad Request');
+  }
+  if (cleanPath.includes('\0')) {
+    res.writeHead(400, secHeaders); return res.end('Bad Request');
   }
 
   // Restrict full 19-venue catalog (mapas.html) strictly to admins!
@@ -244,37 +299,43 @@ function serveStatic(req, res, pathname, urlObj) {
     const cookies = parseCookies(req);
     const user = getSessionUser(cookies.vp_session);
     if (!user || user.role !== 'admin') {
-      res.writeHead(302, { ...SECURITY_HEADERS, Location: '/' });
+      res.writeHead(302, { ...secHeaders, Location: '/' });
       return res.end();
     }
   }
   const absPath = path.resolve(ROOT_DIR, '.' + cleanPath);
-  if (!absPath.startsWith(ROOT_DIR)) {
-    res.writeHead(403); return res.end('Forbidden');
+  if (!absPath.startsWith(ROOT_DIR + path.sep) && absPath !== ROOT_DIR) {
+    res.writeHead(403, secHeaders); return res.end('Forbidden');
   }
-  // Never serve server.js, db/, services/, or data/
+  // Strict allowlist: ONLY explicit public HTML files and css/, js/, assets/ (no dotfiles, no .env, no package.json, no Dockerfile, no server.js, no db/, services/, data/, tests/)
   const rel = path.relative(ROOT_DIR, absPath);
-  if (rel === 'server.js' || rel.startsWith('db' + path.sep) || rel.startsWith('services' + path.sep) || rel.startsWith('data' + path.sep) || rel.startsWith('.git')) {
-    res.writeHead(403); return res.end('Forbidden');
+  const segments = rel.split(path.sep);
+  const hasDotSegment = segments.some(seg => seg.startsWith('.') || seg === '..');
+  const isAllowedRootHtml = segments.length === 1 && PUBLIC_HTML_ALLOWLIST.has(segments[0]);
+  const isAllowedPublicAsset = segments.length >= 2 && PUBLIC_DIR_ALLOWLIST.has(segments[0]);
+  const ext = path.extname(absPath).toLowerCase();
+  const isAllowedExt = Boolean(MIME_TYPES[ext]);
+
+  if (hasDotSegment || !isAllowedExt || (!isAllowedRootHtml && !isAllowedPublicAsset)) {
+    res.writeHead(403, secHeaders); return res.end('Forbidden');
   }
 
   fs.stat(absPath, (err, stat) => {
     if (err || !stat.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, { ...secHeaders, 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('Archivo no encontrado');
     }
-    const ext = path.extname(absPath).toLowerCase();
     if (ext === '.html' && urlObj) {
       fs.readFile(absPath, 'utf8', (readErr, html) => {
         if (readErr) {
-          res.writeHead(500); return res.end('Error leyendo página');
+          res.writeHead(500, secHeaders); return res.end('Error leyendo página');
         }
         const rendered = html.includes('<!-- OG_META_START -->')
           ? html.replace(/<!-- OG_META_START -->[\s\S]*?<!-- OG_META_END -->/, buildOgMetaBlock(req, urlObj, cleanPath))
           : html;
         const buf = Buffer.from(rendered, 'utf8');
         res.writeHead(200, {
-          ...SECURITY_HEADERS,
+          ...secHeaders,
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': buf.length,
           'Cache-Control': 'no-cache'
@@ -285,7 +346,7 @@ function serveStatic(req, res, pathname, urlObj) {
       return;
     }
     res.writeHead(200, {
-      ...SECURITY_HEADERS,
+      ...secHeaders,
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
@@ -300,6 +361,13 @@ async function handleApi(req, res, urlObj) {
   const pathname = urlObj.pathname;
   const cookies = parseCookies(req);
   const currentUser = getSessionUser(cookies.vp_session);
+
+  // CSRF Defense-in-Depth: block cross-origin state-changing requests on cookie-authenticated sessions
+  if (currentUser && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method) && pathname !== '/api/webhooks/ecartpay') {
+    if (!isSameOrigin(req)) {
+      return sendJson(res, 403, { error: 'Solicitud de origen cruzado bloqueada (CSRF).' });
+    }
+  }
 
   // === AUTH ===
   if (pathname === '/api/auth/me' && method === 'GET') {
@@ -424,6 +492,9 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (pathname === '/api/webhooks/ecartpay' && method === 'POST') {
+    if (!checkRateLimit(`webhook:${getClientIp(req)}`, 120, 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Demasiadas notificaciones de webhook.' });
+    }
     const cfg = ecartpay.getConfig(db);
     if (!cfg.enabled) {
       return sendJson(res, 400, { error: 'eCartPay no está activo.' });
@@ -519,6 +590,9 @@ async function handleApi(req, res, urlObj) {
     if (!eventRow || eventRow.status !== 'published') {
       return sendJson(res, 400, { error: 'Este evento no está disponible para compra.' });
     }
+    if (String(eventRow.event_date || '') < todayMexicoIso()) {
+      return sendJson(res, 400, { error: 'Esta función ya concluyó y no acepta nuevas compras.' });
+    }
 
     const venueDef = getVenue(eventRow.venue_key);
     if (!venueDef) {
@@ -604,7 +678,7 @@ async function handleApi(req, res, urlObj) {
 
     const cfg = ecartpay.getConfig(db);
     const useEcartpay = cfg.enabled;
-    const code = 'VP-' + new Date().getFullYear() + '-' + crypto.randomBytes(5).toString('hex').toUpperCase();
+    const code = 'VP-' + new Date().getFullYear() + '-' + crypto.randomBytes(6).toString('hex').toUpperCase();
     const expiresAt = useEcartpay ? new Date(Date.now() + PENDING_HOLD_MINUTES * 60 * 1000).toISOString() : '';
 
     let orderId;
@@ -706,7 +780,7 @@ async function handleApi(req, res, urlObj) {
       buyerPhone,
       seats: verifiedSeats,
       general: verifiedGeneral,
-      tickets: createdTickets,
+      tickets: payment.status === 'paid' ? createdTickets : [],
       ticketCount,
       totalAmount,
       paymentProvider: payment.provider,
@@ -726,6 +800,9 @@ async function handleApi(req, res, urlObj) {
 
   const orderByCodeMatch = pathname.match(/^\/api\/orders\/by-code\/([A-Za-z0-9-]+)$/);
   if (orderByCodeMatch && method === 'GET') {
+    if (!checkRateLimit(`orderLookup:${getClientIp(req)}`, 40, 5 * 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Demasiadas consultas de orden. Intenta de nuevo en unos minutos.' });
+    }
     const code = orderByCodeMatch[1];
     const row = db.prepare(`
       SELECT o.*, e.title AS event_title, e.venue_name, e.city, e.event_date, e.event_time
@@ -761,6 +838,7 @@ async function handleApi(req, res, urlObj) {
           paymentStatus = 'failed';
           db.exec('BEGIN IMMEDIATE');
           db.prepare("UPDATE orders SET payment_status = 'failed', status = 'cancelled' WHERE id = ?").run(row.id);
+          db.prepare("UPDATE tickets SET status = 'cancelled' WHERE order_id = ?").run(row.id);
           db.prepare('DELETE FROM reserved_seats WHERE order_id = ?').run(row.id);
           db.exec('COMMIT');
         }
@@ -789,7 +867,7 @@ async function handleApi(req, res, urlObj) {
         buyerEmail: isOwnerOrAdmin ? row.buyer_email : maskEmail(row.buyer_email),
         seats: JSON.parse(row.seats_json || '[]'),
         general: JSON.parse(row.general_json || '[]'),
-        tickets: getTicketsByOrderId(row.id),
+        tickets: paymentStatus === 'paid' && row.status === 'confirmed' ? getTicketsByOrderId(row.id) : [],
         ticketCount: row.ticket_count,
         totalAmount: row.total_amount,
         status: row.status,
@@ -821,7 +899,7 @@ async function handleApi(req, res, urlObj) {
       eventTime: r.event_time,
       seats: JSON.parse(r.seats_json || '[]'),
       general: JSON.parse(r.general_json || '[]'),
-      tickets: getTicketsByOrderId(r.id),
+      tickets: (r.payment_status || 'paid') === 'paid' && r.status === 'confirmed' ? getTicketsByOrderId(r.id) : [],
       ticketCount: r.ticket_count,
       totalAmount: r.total_amount,
       status: r.status,
@@ -1146,14 +1224,13 @@ async function handleApi(req, res, urlObj) {
       totals.avgTicketsPerActiveDay = totals.activeDays > 0 ? +(totals.totalTickets / totals.activeDays).toFixed(1) : 0;
 
       if (pathname === '/api/admin/sales/daily/export.csv') {
-        const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const header = ['Fecha', 'Órdenes', 'Boletos Pagados', 'Cortesías', 'Total Boletos', 'Ingresos (MXN)'];
-        const lines = [header.map(csvEsc).join(',')];
+        const lines = [header.map(csvEscapeCell).join(',')];
         [...daysSeries].reverse().forEach(d => {
-          lines.push([d.day, d.ordersCount, d.paidTickets, d.courtesyTickets, d.totalTickets, d.revenue].map(csvEsc).join(','));
+          lines.push([d.day, d.ordersCount, d.paidTickets, d.courtesyTickets, d.totalTickets, d.revenue].map(csvEscapeCell).join(','));
         });
         res.writeHead(200, {
-          ...SECURITY_HEADERS,
+          ...getResponseSecurityHeaders(req),
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': `attachment; filename="ventas-diarias-vp-${todayStr}.csv"`
         });
@@ -1483,18 +1560,17 @@ async function handleApi(req, res, urlObj) {
       totals.marginPct = totals.grossRevenue > 0 ? +((totals.netProfit / totals.grossRevenue) * 100).toFixed(1) : 0;
 
       if (pathname === '/api/admin/finances/export.csv') {
-        const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const header = ['Evento', 'Fecha', 'Estado Tiempo', 'Recinto', 'Ciudad', 'Boletos Vendidos', 'Ingresos Brutos (MXN)', 'Publicidad (MXN)', 'Total Gastos (MXN)', 'Utilidad Neta (MXN)', 'Margen %'];
-        const lines = [header.map(csvEsc).join(',')];
+        const lines = [header.map(csvEscapeCell).join(',')];
         items.forEach(it => {
           lines.push([
             it.title, it.eventDate, it.isPast ? 'Pasado' : 'Actual', it.venueName, it.city,
             it.ticketsSold, it.grossRevenue, it.adSpend, it.totalExpenses, it.netProfit, `${it.marginPct}%`
-          ].map(csvEsc).join(','));
+          ].map(csvEscapeCell).join(','));
         });
         const csv = '\uFEFF' + lines.join('\n');
         res.writeHead(200, {
-          ...SECURITY_HEADERS,
+          ...getResponseSecurityHeaders(req),
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': `attachment; filename="finanzas-vp-${period}-${todayIso}.csv"`
         });
@@ -1772,7 +1848,9 @@ const server = http.createServer(async (req, res) => {
     }
   } catch (err) {
     console.error('[Server Error]', err);
-    sendJson(res, 500, { error: err.message || 'Error interno del servidor' });
+    const status = err && Number.isInteger(err.statusCode) && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    const msg = status < 500 ? (err.message || 'Solicitud inválida') : 'Error interno del servidor.';
+    sendJson(res, status, { error: msg });
   }
 });
 

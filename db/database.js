@@ -324,6 +324,12 @@ function deleteSession(token) {
   db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
 }
 
+function purgeExpiredSessions() {
+  try {
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(new Date().toISOString());
+  } catch {}
+}
+
 // Seed initial admin, checker, demo customer, and sample events
 function seedIfEmpty() {
   const insertUser = db.prepare('INSERT OR IGNORE INTO users (name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?)');
@@ -832,6 +838,7 @@ module.exports = {
   createSession,
   getSessionUser,
   deleteSession,
+  purgeExpiredSessions,
   releaseExpiredPendingOrders,
   signTicketCode,
   verifyQrToken,
